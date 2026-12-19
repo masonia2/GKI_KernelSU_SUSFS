@@ -94,6 +94,28 @@ runs:
         else
           echo "::warning title=build timestamp::$BUILD_CONFIG_FILE not present - Kleaf will stamp the build itself"
         fi
+        # Kleaf on android16-6.12 runs hermetic actions that ignore/override
+        # KBUILD_BUILD_TIMESTAMP back to Unix epoch 0 (Thu Jan  1 00:00:00 UTC 1970).
+        # Pin build-timestamp directly in common/init/Makefile when provided so
+        # UTS_VERSION preserves the exact spacing (e.g. "Sat Sep  5 12:19:39 UTC 2026").
+        if [ -n "${KBUILD_BUILD_TIMESTAMP:-}" ] && [ -f "common/init/Makefile" ]; then
+          python3 - <<'PY'
+        import os, pathlib, re
+        p = pathlib.Path("common/init/Makefile")
+        ts = os.environ["KBUILD_BUILD_TIMESTAMP"]
+        src = p.read_text(encoding="utf-8")
+        pattern = re.compile(r"^build-timestamp\s*=.*$", re.MULTILINE)
+        if pattern.search(src):
+            new_src, n = pattern.subn(lambda _m: f"build-timestamp = {ts}", src, count=1)
+            p.write_text(new_src, encoding="utf-8")
+            print(f"[+] common/init/Makefile: pinned build-timestamp = {ts} (replaced {n} line)")
+        else:
+            print("[!] common/init/Makefile: no 'build-timestamp =' anchor found")
+        PY
+        fi
+        echo "[*] build-timestamp diagnostics:"
+        grep -n "build-timestamp" common/init/Makefile 2>/dev/null || true
+        grep -rn "KBUILD_BUILD_TIMESTAMP" build/kernel/ 2>/dev/null | head -n 10 || true
         PAGE_SIZE_FLAGS=()
         if [ "${{ inputs.page_size }}" = "16k" ]; then
           PAGE_SIZE_FLAGS+=(--page_size=16k)
