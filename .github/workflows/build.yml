@@ -86,6 +86,56 @@ on:
         required: false
         type: string
         default: ""
+      # ---- K100 Pro Max optimization knobs (feat/k100pm-optimizations) ---------
+      # The defaults here are the no-op values. main.yml -> prepare.yml -> build.yml
+      # never passes any of them, so that path builds exactly as it did before;
+      # only k100pm-pipeline.yml turns them on. Every name, type and default is
+      # mirrored in prepare.yml, which has to declare and forward them all.
+      use_oryon_tune:
+        description: "k100pm-opt: inject -mtune=oryon-1 when the build's clang honours it (probed first; otherwise skipped with a warning)"
+        required: false
+        type: boolean
+        default: false
+      use_power_opts:
+        description: "k100pm-opt: CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y and CONFIG_SUSPEND_SKIP_SYNC=y"
+        required: false
+        type: boolean
+        default: false
+      use_trim_debug:
+        description: "k100pm-opt: CONFIG_PM_DEBUG, CONFIG_PM_ADVANCED_DEBUG and CONFIG_PM_SLEEP_DEBUG off"
+        required: false
+        type: boolean
+        default: false
+      use_trim_sched_debug:
+        description: "k100pm-opt: CONFIG_SCHEDSTATS and CONFIG_SCHED_DEBUG off (likely moves struct sched_entity / struct rq, i.e. the ABI CRCs)"
+        required: false
+        type: boolean
+        default: false
+      use_opt_patches:
+        description: "k100pm-opt: apply .github/patches/k100pm-opt/*.patch except the ADIOS patch"
+        required: false
+        type: boolean
+        default: false
+      use_adios:
+        description: "k100pm-opt: apply the ADIOS patch and request CONFIG_MQ_IOSCHED_ADIOS=y (boot default scheduler unchanged)"
+        required: false
+        type: boolean
+        default: false
+      zip_anykernel3:
+        description: "Also upload AnyKernel3/ as a ready-to-flash <file_name>-AnyKernel3.zip"
+        required: false
+        type: boolean
+        default: false
+      artifact_tag:
+        description: "Short label inserted into artifact names (<file_name>-<tag>-AnyKernel3 ...). Empty = names unchanged. Never touches the kernel version string."
+        required: false
+        type: string
+        default: ""
+      use_bazel_disk_cache:
+        description: "Kleaf (Bazel) builds only: restore and save a Bazel disk cache between runs"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build-gki:
@@ -196,6 +246,40 @@ jobs:
           os_patch_level: ${{ inputs.os_patch_level }}
           variant: ${{ inputs.variant }}
           page_size: ${{ inputs.page_size }}
+
+      - name: Resolve artifact tag
+        # artifact_tag only decorates artifact names: the tagged base name
+        # replaces the plain file_name in every artifact this job uploads. It
+        # never reaches the kernel - apply-kernel-branding is still the only
+        # thing that shapes the version string. An empty tag (the upstream
+        # path) reproduces the plain file_name byte for byte.
+        id: names
+        shell: bash
+        env:
+          FILE_NAME: ${{ steps.extract.outputs.file_name }}
+          ARTIFACT_TAG: ${{ inputs.artifact_tag }}
+        run: |
+          set -euo pipefail
+          # Letters, digits, '.', '_' and '-' only: the tag becomes part of an
+          # artifact name and must not carry shell or expression syntax. The
+          # raw value is deliberately not echoed back into the error message.
+          case "$ARTIFACT_TAG" in
+            *[!A-Za-z0-9._-]*)
+              echo "::error title=artifact_tag::invalid artifact_tag: use letters, digits, '.', '_' or '-' only"
+              exit 1
+              ;;
+          esac
+          if [ "${#ARTIFACT_TAG}" -gt 32 ]; then
+            echo "::error title=artifact_tag::artifact_tag is longer than 32 characters"
+            exit 1
+          fi
+          TAG_SUFFIX=""
+          if [ -n "$ARTIFACT_TAG" ]; then
+            TAG_SUFFIX="-$ARTIFACT_TAG"
+          fi
+          echo "file_name=${FILE_NAME}${TAG_SUFFIX}" >> "$GITHUB_OUTPUT"
+          echo "tag_suffix=${TAG_SUFFIX}" >> "$GITHUB_OUTPUT"
+          echo "artifact base name: ${FILE_NAME}${TAG_SUFFIX}"
 
       - name: Kernel Fixes
         uses: ./.github/actions/kernel-fixes
@@ -424,6 +508,30 @@ jobs:
       - name: Remove Protected Exports
         uses: ./.github/actions/remove-protected-exports
 
+      - name: K100 Pro Max optimizations (k100pm-opt)
+        # feat/k100pm-optimizations. It sits here, as the last patch step and
+        # not inside build-kernel, because:
+        #   * every upstream patch set (Perf, Misc, device, NoMount, branding,
+        #     protected exports) has already landed, so the vendored patches are
+        #     applied to exactly the tree they target and no upstream step sees
+        #     a file this action modified;
+        #   * it runs before "Clean Kernel Flags" commits the tree, so the
+        #     patched sources are part of that commit;
+        #   * it runs before "Scan and collect patch rejects", so a rejected
+        #     hunk is counted by REJ_COUNT and shipped in *-Rejects exactly like
+        #     any other patch set's.
+        # Skipped entirely when all six knobs are off, i.e. on the upstream path.
+        id: k100pm_opt
+        if: inputs.use_oryon_tune || inputs.use_power_opts || inputs.use_trim_debug || inputs.use_trim_sched_debug || inputs.use_opt_patches || inputs.use_adios
+        uses: ./.github/actions/k100pm-opt
+        with:
+          use_oryon_tune: ${{ inputs.use_oryon_tune }}
+          use_power_opts: ${{ inputs.use_power_opts }}
+          use_trim_debug: ${{ inputs.use_trim_debug }}
+          use_trim_sched_debug: ${{ inputs.use_trim_sched_debug }}
+          use_opt_patches: ${{ inputs.use_opt_patches }}
+          use_adios: ${{ inputs.use_adios }}
+
       - name: Clean Kernel Flags
         uses: ./.github/actions/clean-kernel-flags
 
@@ -436,13 +544,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.extract.outputs.file_name }}-Rejects
+          name: ${{ steps.names.outputs.file_name }}-Rejects
           path: patch-rejects/
           if-no-files-found: ignore
           compression-level: 9
 
       - name: Apply Kernel Bypass Hack
-        if: ${{ inputs.allow_version_mismatch == 'true' }}
+        # `allow_version_mismatch` is declared `type: boolean`, so the input is
+        # a real boolean here; comparing it with the string 'true' never held.
+        if: inputs.allow_version_mismatch
         uses: ./.github/actions/bypass-kernel
         with:
           version: ${{ inputs.version }}
@@ -458,6 +568,8 @@ jobs:
         with:
           version: ${{ inputs.version }}
           page_size: ${{ inputs.page_size }}
+          # Kleaf path only; false leaves the bazel command line unchanged.
+          use_bazel_disk_cache: ${{ inputs.use_bazel_disk_cache }}
 
       - name: ABI gate
         # Compares Module.symvers CRCs against the stock ABI of the tree that was
@@ -479,7 +591,7 @@ jobs:
         uses: ./.github/actions/build-summary
         with:
           job_status: ${{ job.status }}
-          file_name: ${{ steps.extract.outputs.file_name }}
+          file_name: ${{ steps.names.outputs.file_name }}
           kernel_version: ${{ inputs.kernel_version }}
           sublevel: ${{ inputs.sublevel }}
           android_version: ${{ inputs.android_version }}
@@ -494,17 +606,77 @@ jobs:
         id: kernel-artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.extract.outputs.file_name }}-AnyKernel3
+          name: ${{ steps.names.outputs.file_name }}-AnyKernel3
           path: ${{ github.workspace }}/AnyKernel3/**
           if-no-files-found: ignore
           compression-level: 9
+
+      - name: Package AnyKernel3 as a flashable zip
+        # A real AnyKernel3 zip: the archive root is anykernel.sh / Image /
+        # META-INF with no wrapping directory, so it flashes as downloaded.
+        # `zip` only stores the files; the Image entry is unpacked again and
+        # its digest compared with the source file before anything is uploaded.
+        if: inputs.zip_anykernel3
+        id: anykernel3_zip
+        shell: bash
+        env:
+          FILE_NAME: ${{ steps.names.outputs.file_name }}
+          ANYKERNEL3_DIR: ${{ github.workspace }}/AnyKernel3
+          ZIP_DIR: ${{ runner.temp }}/anykernel3-zip
+          BUILD_REPORTS: ${{ github.workspace }}/build-reports
+        run: |
+          set -euo pipefail
+          test -f "$ANYKERNEL3_DIR/anykernel.sh" || { echo "ERROR: $ANYKERNEL3_DIR/anykernel.sh is missing" >&2; exit 1; }
+          test -s "$ANYKERNEL3_DIR/Image" || { echo "ERROR: $ANYKERNEL3_DIR/Image is missing or empty" >&2; exit 1; }
+          rm -rf "$ZIP_DIR"
+          mkdir -p "$ZIP_DIR" "$BUILD_REPORTS"
+          ZIP_PATH="$ZIP_DIR/$FILE_NAME-AnyKernel3.zip"
+          # -x '.*' '*/.*' keeps dotfiles and dot-directories (.git,
+          # .gitignore, .github) out of the archive - the same content the
+          # loose AnyKernel3 artifact above ships, since upload-artifact
+          # excludes hidden files by default.
+          (
+            cd "$ANYKERNEL3_DIR"
+            zip -q -r -9 "$ZIP_PATH" . -x '.*' '*/.*'
+          )
+          ENTRIES="$(zipinfo -1 "$ZIP_PATH")"
+          grep -Fxq 'anykernel.sh' <<< "$ENTRIES" || { echo "ERROR: anykernel.sh is not at the zip root" >&2; exit 1; }
+          grep -Fxq 'Image' <<< "$ENTRIES" || { echo "ERROR: Image is not at the zip root" >&2; exit 1; }
+          if grep -Eq '(^|/)\.git(/|$)' <<< "$ENTRIES"; then
+            echo "ERROR: .git leaked into the AnyKernel3 zip" >&2
+            exit 1
+          fi
+          SRC_SUM="$(sha256sum "$ANYKERNEL3_DIR/Image" | cut -d' ' -f1)"
+          ZIP_SUM="$(unzip -p "$ZIP_PATH" Image | sha256sum | cut -d' ' -f1)"
+          if [ "$SRC_SUM" != "$ZIP_SUM" ]; then
+            echo "ERROR: Image bytes differ inside the zip ($SRC_SUM vs $ZIP_SUM)" >&2
+            exit 1
+          fi
+          (cd "$ZIP_DIR" && sha256sum "$FILE_NAME-AnyKernel3.zip" > "$FILE_NAME-AnyKernel3.zip.sha256")
+          cp "$ZIP_DIR/$FILE_NAME-AnyKernel3.zip.sha256" "$BUILD_REPORTS/"
+          echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
+          echo "zip_name=$FILE_NAME-AnyKernel3.zip" >> "$GITHUB_OUTPUT"
+          ZIP_SUM="$(cut -d' ' -f1 "$ZIP_DIR/$FILE_NAME-AnyKernel3.zip.sha256")"
+          echo "AnyKernel3 zip: $ZIP_PATH ($(stat -c '%s' "$ZIP_PATH") bytes, sha256 $ZIP_SUM)"
+
+      - name: Upload AnyKernel3 zip
+        if: inputs.zip_anykernel3
+        uses: actions/upload-artifact@v7
+        with:
+          # archive: false uploads the zip exactly as built, under its own
+          # name: the browser download is the flashable file itself, not a
+          # second zip wrapped around it.
+          name: ${{ steps.anykernel3_zip.outputs.zip_name }}
+          path: ${{ steps.anykernel3_zip.outputs.zip_path }}
+          archive: false
+          if-no-files-found: error
 
       - name: Write Build-verified only artifact metadata
         if: success() && inputs.root_flavor != '' && inputs.root_flavor != 'none'
         uses: ./.github/actions/build-metadata
         with:
           summary_base: ${{ steps.build-summary.outputs.summary_base }}
-          file_name: ${{ steps.extract.outputs.file_name }}
+          file_name: ${{ steps.names.outputs.file_name }}
           feature_set: ${{ inputs.feature_set }}
           nomount_commit: ${{ inputs.nomount_commit }}
           android_version: ${{ inputs.android_version }}
@@ -515,7 +687,7 @@ jobs:
       - name: Upload Build Summary + Metadata
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.extract.outputs.file_name }}-BuildInfo
+          name: ${{ steps.names.outputs.file_name }}-BuildInfo
           path: |
             /tmp/build-summary-${{ steps.build-summary.outputs.summary_base }}.md
             ${{ github.workspace }}/built.config

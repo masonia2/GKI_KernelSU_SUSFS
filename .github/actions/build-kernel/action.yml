@@ -14,6 +14,11 @@ inputs:
     required: false
     type: boolean
     default: false
+  use_bazel_disk_cache:
+    description: 'Kleaf path only: restore a Bazel disk cache before the build and save it after. Best-effort on both sides.'
+    required: false
+    type: boolean
+    default: false
 runs:
   using: composite
   steps:
@@ -72,10 +77,50 @@ runs:
         BUILD_CONFIG=common/build.config.gki.aarch64 \
         build/build.sh -j"$(nproc)"
 
+    # ---- Optional Bazel disk cache (feat/k100pm-optimizations, CI-6) -------------
+    # Kleaf path only: the build.sh tree below never sees these flags. Both the
+    # restore and the save are best-effort (continue-on-error), so a cache
+    # outage or GitHub's 10 GB per-entry cap can never fail a kernel build.
+    - name: 'Bazel disk cache: resolve cache key inputs'
+      if: ${{ !startsWith(inputs.version, 'android12') && !startsWith(inputs.version, 'android13') && inputs.use_bazel_disk_cache == 'true' }}
+      id: bazel_cache
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel
+      run: |
+        set -euo pipefail
+        # The clang revision this tree builds with (build.config.constants).
+        CLANG_VERSION="$(sed -n 's/^[[:space:]]*CLANG_VERSION[[:space:]]*=[[:space:]]*//p' common/build.config.constants 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+        if ! [[ "$CLANG_VERSION" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          CLANG_VERSION="unknown"
+        fi
+        # kernel/common HEAD, captured by download-kernel when it is a git checkout.
+        KERNEL_COMMIT="${KERNEL_SOURCE_COMMIT:-unknown}"
+        echo "clang_version=$CLANG_VERSION" >> "$GITHUB_OUTPUT"
+        echo "kernel_commit=$KERNEL_COMMIT" >> "$GITHUB_OUTPUT"
+        echo "Bazel disk cache key inputs: kernel_commit=$KERNEL_COMMIT clang_version=$CLANG_VERSION"
+
+    - name: 'Bazel disk cache: restore'
+      if: ${{ !startsWith(inputs.version, 'android12') && !startsWith(inputs.version, 'android13') && inputs.use_bazel_disk_cache == 'true' }}
+      id: bazel_disk_cache_restore
+      continue-on-error: true
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/bazel-disk-cache
+        # The key names everything that decides what is built: kernel tree
+        # commit, clang revision, this repository's commit (patch sets and
+        # fragments), kernel family. Bazel's own keys are content hashes, so
+        # a loose restore-key can only cost a miss, never return a wrong output.
+        key: bazel-disk-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}-${{ steps.bazel_cache.outputs.kernel_commit }}-${{ steps.bazel_cache.outputs.clang_version }}-${{ github.sha }}
+        restore-keys: |
+          bazel-disk-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}-${{ steps.bazel_cache.outputs.kernel_commit }}-${{ steps.bazel_cache.outputs.clang_version }}-
+          bazel-disk-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}-${{ steps.bazel_cache.outputs.clang_version }}-
+
     - name: 'Build Kernel (Kleaf)'
       if: ${{ !startsWith(inputs.version, 'android12') && !startsWith(inputs.version, 'android13') }}
       shell: bash
       working-directory: ${{ github.workspace }}/kernel
+      env:
+        USE_BAZEL_DISK_CACHE: ${{ inputs.use_bazel_disk_cache }}
       run: |
         set -euo pipefail
         # Kleaf evaluates build.config.gki.aarch64 in its own environment, so the
@@ -120,11 +165,55 @@ runs:
         if [ "${{ inputs.page_size }}" = "16k" ]; then
           PAGE_SIZE_FLAGS+=(--page_size=16k)
         fi
+        # Only added on this (Kleaf) path and only when asked for. --config=fast
+        # is untouched and stays first: the extra flag only gives Bazel a place
+        # to read and write action outputs, it changes nothing about the build.
+        BAZEL_DISK_CACHE_FLAGS=()
+        if [ "${USE_BAZEL_DISK_CACHE:-false}" = "true" ]; then
+          mkdir -p "${HOME}/.cache/bazel-disk-cache"
+          BAZEL_DISK_CACHE_FLAGS+=(--disk_cache="${HOME}/.cache/bazel-disk-cache")
+          echo "[*] Bazel disk cache: ${HOME}/.cache/bazel-disk-cache"
+        fi
         tools/bazel build \
           --config=fast \
+          "${BAZEL_DISK_CACHE_FLAGS[@]}" \
           "${PAGE_SIZE_FLAGS[@]}" \
           --defconfig_fragment=//common:wild_defconfig.fragment \
           //common:kernel_aarch64
+
+    - name: 'Bazel disk cache: check size before saving'
+      if: ${{ !startsWith(inputs.version, 'android12') && !startsWith(inputs.version, 'android13') && inputs.use_bazel_disk_cache == 'true' && steps.bazel_disk_cache_restore.outputs.cache-hit != 'true' }}
+      id: bazel_disk_cache_size
+      shell: bash
+      run: |
+        set -euo pipefail
+        CACHE_DIR="${HOME}/.cache/bazel-disk-cache"
+        # GitHub caps a cache entry at 10 GB; an oversized cache is left unsaved
+        # (with a warning) instead of burning minutes on an upload that fails.
+        LIMIT_BYTES=$((8 * 1024 * 1024 * 1024))
+        if [ ! -d "$CACHE_DIR" ]; then
+          echo "Bazel disk cache: nothing at $CACHE_DIR - not saving"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        CACHE_BYTES="$(du -sb "$CACHE_DIR" | cut -f1)"
+        echo "Bazel disk cache size: $CACHE_BYTES bytes (limit $LIMIT_BYTES)"
+        if [ "$CACHE_BYTES" -gt "$LIMIT_BYTES" ]; then
+          echo "::warning title=Bazel disk cache::the cache is $CACHE_BYTES bytes, above the $LIMIT_BYTES-byte save limit - not saved"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: 'Bazel disk cache: save'
+      # Also after a failed build: every entry Bazel stored is the output of an
+      # action that succeeded, which is exactly what a re-run wants to reuse.
+      if: ${{ !cancelled() && !startsWith(inputs.version, 'android12') && !startsWith(inputs.version, 'android13') && inputs.use_bazel_disk_cache == 'true' && steps.bazel_disk_cache_restore.outputs.cache-hit != 'true' && steps.bazel_disk_cache_size.outputs.skip != 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/bazel-disk-cache
+        key: ${{ steps.bazel_disk_cache_restore.outputs.cache-primary-key }}
     - name: 'Verify Page Size in Generated .config'
       shell: bash
       working-directory: ${{ github.workspace }}/kernel

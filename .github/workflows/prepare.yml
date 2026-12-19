@@ -91,6 +91,56 @@ on:
         required: false
         type: string
         default: ""
+      # ---- K100 Pro Max optimization knobs (feat/k100pm-optimizations) ---------
+      # Pass-through for k100pm-pipeline.yml, which is the only caller that sets
+      # them. main.yml does not pass any of them, so they resolve to these
+      # no-op defaults and the upstream build is unchanged. Names, types and
+      # defaults must stay identical to build.yml.
+      use_oryon_tune:
+        description: "k100pm-opt: inject -mtune=oryon-1 when the build's clang honours it (probed first; otherwise skipped with a warning)"
+        required: false
+        type: boolean
+        default: false
+      use_power_opts:
+        description: "k100pm-opt: CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y and CONFIG_SUSPEND_SKIP_SYNC=y"
+        required: false
+        type: boolean
+        default: false
+      use_trim_debug:
+        description: "k100pm-opt: CONFIG_PM_DEBUG, CONFIG_PM_ADVANCED_DEBUG and CONFIG_PM_SLEEP_DEBUG off"
+        required: false
+        type: boolean
+        default: false
+      use_trim_sched_debug:
+        description: "k100pm-opt: CONFIG_SCHEDSTATS and CONFIG_SCHED_DEBUG off (likely moves struct sched_entity / struct rq, i.e. the ABI CRCs)"
+        required: false
+        type: boolean
+        default: false
+      use_opt_patches:
+        description: "k100pm-opt: apply .github/patches/k100pm-opt/*.patch except the ADIOS patch"
+        required: false
+        type: boolean
+        default: false
+      use_adios:
+        description: "k100pm-opt: apply the ADIOS patch and request CONFIG_MQ_IOSCHED_ADIOS=y (boot default scheduler unchanged)"
+        required: false
+        type: boolean
+        default: false
+      zip_anykernel3:
+        description: "Also upload AnyKernel3/ as a ready-to-flash <file_name>-AnyKernel3.zip"
+        required: false
+        type: boolean
+        default: false
+      artifact_tag:
+        description: "Short label inserted into artifact names (<file_name>-<tag>-AnyKernel3 ...). Empty = names unchanged. Never touches the kernel version string."
+        required: false
+        type: string
+        default: ""
+      use_bazel_disk_cache:
+        description: "Kleaf (Bazel) builds only: restore and save a Bazel disk cache between runs"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   generate-matrix:
@@ -348,5 +398,15 @@ jobs:
       allow_version_mismatch: ${{ inputs.allow_version_mismatch }}
       page_size: ${{ inputs.page_size }}
       custom_build_timestamp: ${{ inputs.custom_build_timestamp }}
+      # feat/k100pm-optimizations pass-through (see the inputs above)
+      use_oryon_tune: ${{ inputs.use_oryon_tune }}
+      use_power_opts: ${{ inputs.use_power_opts }}
+      use_trim_debug: ${{ inputs.use_trim_debug }}
+      use_trim_sched_debug: ${{ inputs.use_trim_sched_debug }}
+      use_opt_patches: ${{ inputs.use_opt_patches }}
+      use_adios: ${{ inputs.use_adios }}
+      zip_anykernel3: ${{ inputs.zip_anykernel3 }}
+      artifact_tag: ${{ inputs.artifact_tag }}
+      use_bazel_disk_cache: ${{ inputs.use_bazel_disk_cache }}
       stock_config_artifact: stock-configs-${{ needs.generate-matrix.outputs.version_slug }}
     secrets: inherit

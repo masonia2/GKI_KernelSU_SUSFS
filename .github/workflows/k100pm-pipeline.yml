@@ -1,3 +1,12 @@
+# feat/k100pm-optimizations
+#
+# The "K100 Pro Max optimizations" inputs further down are forwarded verbatim
+# to prepare.yml -> build.yml -> the k100pm-opt composite action. Their no-op
+# defaults live in those two workflows, so the upstream main.yml path is
+# unchanged; the defaults that matter for this pipeline are the ones here.
+#
+# DECIDED - use_trim_sched_debug defaults to false on purpose, backed by
+# source-level evidence. Read the comment on that input before flipping it.
 name: K100 Pro Max Standard Pipeline
 
 permissions:
@@ -83,6 +92,59 @@ on:
         description: "跳过模块符号版本校验 (默认关闭，仅排错时使用)"
         type: boolean
         default: false
+      # ---- K100 Pro Max optimizations (feat/k100pm-optimizations) ---------------
+      # Forwarded verbatim to prepare.yml -> build.yml; see the comment at the
+      # top of this file. These are the only defaults that matter for this
+      # pipeline - build.yml and prepare.yml keep no-op defaults so that
+      # main.yml builds exactly as before.
+      use_oryon_tune:
+        description: "优化: 注入 -mtune=oryon-1 (先用实际编译内核的 clang 编译探测; 不支持则告警跳过, 不中断构建; 只影响指令调度)"
+        type: boolean
+        default: true
+      use_power_opts:
+        description: "优化: CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y + CONFIG_SUSPEND_SKIP_SYNC=y (均保留运行时开关)"
+        type: boolean
+        default: true
+      use_trim_debug:
+        description: "优化: 关闭 PM 调试三件套 CONFIG_PM_DEBUG / CONFIG_PM_ADVANCED_DEBUG / CONFIG_PM_SLEEP_DEBUG"
+        type: boolean
+        default: true
+      use_trim_sched_debug:
+        description: "优化: 关闭 CONFIG_SCHEDSTATS / CONFIG_SCHED_DEBUG (默认关: 会改变 struct task_struct / struct rq 布局, 导致 ABI CRC 偏移)"
+        # Default false on purpose, backed by source evidence on android16-6.12:
+        # CONFIG_SCHEDSTATS wraps the whole struct sched_statistics
+        # (include/linux/sched.h), which is embedded by value in struct
+        # task_struct through sched_entity::se, and CONFIG_SCHED_DEBUG wraps
+        # fields of struct rq / rq_flags / sched_group (kernel/sched/sched.h).
+        # Turning either off shifts those layouts, so nearly every exported
+        # symbol touching task_struct changes CRC and stock vendor modules
+        # refuse to load. Only meaningful for a non-KMI build.
+        # build.yml and prepare.yml stay no-op either way, and the k100pm-opt
+        # action only acts on what is forwarded here.
+        # scripts/tests/test_k100pm_orchestration.py mirrors this value in
+        # PIPELINE_DEFAULTS - flip both together.
+        type: boolean
+        default: false
+      use_opt_patches:
+        description: "优化: 应用 .github/patches/k100pm-opt/ 下除 ADIOS 外的全部补丁 (按文件名排序; 任一 hunk 被拒即显式失败)"
+        type: boolean
+        default: true
+      use_adios:
+        description: "优化: 应用 ADIOS 补丁并内置 CONFIG_MQ_IOSCHED_ADIOS=y (不强改开机默认调度器, 由伴侣模块按需切换)"
+        type: boolean
+        default: true
+      zip_anykernel3:
+        description: "CI-5: 额外把 AnyKernel3/ 打包成可直刷的 *-AnyKernel3.zip 上传 (根目录即 anykernel.sh / Image)"
+        type: boolean
+        default: true
+      artifact_tag:
+        description: "产物名与安装指南标题里的标签 (留空 = 不标注); 只影响 artifact 命名, 绝不修改内核 uname banner / LOCALVERSION"
+        type: string
+        default: opt
+      use_bazel_disk_cache:
+        description: "CI-6: Kleaf (Bazel) 构建启用磁盘缓存 (actions/cache restore/save, 均为尽力而为, 失败不影响构建)"
+        type: boolean
+        default: true
 
 jobs:
   resolve-sources:
@@ -355,10 +417,17 @@ jobs:
           sha="${{ needs.resolve-sources.outputs.nomount_commit }}"
           echo "name=NoMount-Metamodule-${ver}-${sha:0:7}" >> "$GITHUB_OUTPUT"
       - name: Upload NoMount metamodule
+        # The action already zips the module (outputs.module_path) and writes a
+        # .sha256 next to it. Uploading those two files instead of the loose
+        # module_dir makes the artifact flashable as extracted: its root is
+        # NoMount-<sha>.zip + NoMount-<sha>.zip.sha256. The artifact name is
+        # unchanged, so *NoMount-Metamodule* matches keep working.
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.nmname.outputs.name }}
-          path: ${{ steps.buildmod.outputs.module_dir }}
+          path: |
+            ${{ steps.buildmod.outputs.module_path }}
+            ${{ steps.buildmod.outputs.module_path }}.sha256
           if-no-files-found: error
           compression-level: 0
 
@@ -386,7 +455,65 @@ jobs:
       allow_version_mismatch: ${{ inputs.allow_version_mismatch }}
       page_size: ${{ inputs.page_size }}
       custom_build_timestamp: ${{ inputs.custom_build_timestamp }}
+      # feat/k100pm-optimizations pass-through (see the inputs above)
+      use_oryon_tune: ${{ inputs.use_oryon_tune }}
+      use_power_opts: ${{ inputs.use_power_opts }}
+      use_trim_debug: ${{ inputs.use_trim_debug }}
+      use_trim_sched_debug: ${{ inputs.use_trim_sched_debug }}
+      use_opt_patches: ${{ inputs.use_opt_patches }}
+      use_adios: ${{ inputs.use_adios }}
+      zip_anykernel3: ${{ inputs.zip_anykernel3 }}
+      artifact_tag: ${{ inputs.artifact_tag }}
+      use_bazel_disk_cache: ${{ inputs.use_bazel_disk_cache }}
     secrets: inherit
+
+  companion-module:
+    # feat/k100pm-optimizations: package the userspace tuning module once the
+    # kernel built. It is a plain KernelSU module zip with no kernel ABI
+    # surface, so it is built and uploaded on its own, after a successful
+    # build. companion/build-companion-zip.sh belongs to the companion change;
+    # its contract is one argument (the output directory), into which it writes
+    # K100PM-Opt-Companion-v<ver>.zip plus a matching .zip.sha256, and a
+    # non-zero exit when the module is not fit to ship.
+    needs:
+      - build-k100pm
+    if: success()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build K100PM-Opt-Companion module zip
+        shell: bash
+        env:
+          OUTPUT_DIR: ${{ runner.temp }}/companion-dist
+        run: |
+          set -euo pipefail
+          test -f companion/build-companion-zip.sh || {
+            echo "::error title=K100PM-Opt-Companion::companion/build-companion-zip.sh is missing on this branch"
+            exit 1
+          }
+          rm -rf "$OUTPUT_DIR"
+          mkdir -p "$OUTPUT_DIR"
+          bash companion/build-companion-zip.sh "$OUTPUT_DIR"
+          compgen -G "$OUTPUT_DIR/*.zip" >/dev/null || {
+            echo "::error title=K100PM-Opt-Companion::build-companion-zip.sh wrote no *.zip into $OUTPUT_DIR"
+            exit 1
+          }
+          compgen -G "$OUTPUT_DIR/*.zip.sha256" >/dev/null || {
+            echo "::error title=K100PM-Opt-Companion::build-companion-zip.sh wrote no *.zip.sha256 into $OUTPUT_DIR"
+            exit 1
+          }
+          ls -la "$OUTPUT_DIR"
+
+      - name: Upload K100PM-Opt-Companion
+        uses: actions/upload-artifact@v7
+        with:
+          name: K100PM-Opt-Companion
+          path: |
+            ${{ runner.temp }}/companion-dist/*.zip
+            ${{ runner.temp }}/companion-dist/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
 
   spoof-guide:
     needs:
@@ -396,6 +523,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Generate K100PM post-install and BRENE spoofing guide
+        id: guide
         shell: bash
         env:
           KVER: ${{ inputs.kernel_build_version }}
@@ -407,11 +535,35 @@ jobs:
           FEATURES: ${{ needs.resolve-sources.outputs.feature_set }}
           STOCK_TS: ${{ inputs.custom_build_timestamp }}
           STOCK_RELEASE: ${{ inputs.stock_release_string }}
+          # artifact_tag and the optimization knobs reach the script below
+          # through the environment only; none of them is interpolated into it.
+          ARTIFACT_TAG: ${{ inputs.artifact_tag }}
+          OPT_ORYON_TUNE: ${{ inputs.use_oryon_tune }}
+          OPT_POWER: ${{ inputs.use_power_opts }}
+          OPT_TRIM_DEBUG: ${{ inputs.use_trim_debug }}
+          OPT_TRIM_SCHED_DEBUG: ${{ inputs.use_trim_sched_debug }}
+          OPT_OPT_PATCHES: ${{ inputs.use_opt_patches }}
+          OPT_ADIOS: ${{ inputs.use_adios }}
         run: |
           set -euo pipefail
+          # artifact_tag labels this guide only (title and file name): it is
+          # validated before use and never reaches the kernel version string.
+          TAG_LABEL=""
+          TAG_SUFFIX=""
+          if [ -n "$ARTIFACT_TAG" ]; then
+            case "$ARTIFACT_TAG" in
+              *[!A-Za-z0-9._-]*)
+                echo "::error title=artifact_tag::invalid artifact_tag: use letters, digits, '.', '_' or '-' only"
+                exit 1
+                ;;
+            esac
+            TAG_LABEL=" (${ARTIFACT_TAG})"
+            TAG_SUFFIX="-${ARTIFACT_TAG}"
+          fi
           mkdir -p guide
-          cat <<EOF > guide/k100pm-post-install.md
-          # K100 Pro Max 构建摘要与 BRENE 伪装清单
+          GUIDE="guide/k100pm${TAG_SUFFIX}-post-install.md"
+          cat <<EOF > "$GUIDE"
+          # K100 Pro Max${TAG_LABEL} 构建摘要与 BRENE 伪装清单
 
           - 内核家族: \`${KVER}\`
           - 补丁级别: \`${PATCH}\`
@@ -420,6 +572,8 @@ jobs:
           - Root 分支: \`${ROOT_VARIANT}\` (\`${ROOT_COMMIT}\`)
           - SUSFS Commit: \`${SUSFS_COMMIT}\`
           - NoMount Commit: \`${NOMOUNT_COMMIT}\`
+          - 优化标签: \`${ARTIFACT_TAG:-无}\`
+          - 优化开关: use_oryon_tune=${OPT_ORYON_TUNE} use_power_opts=${OPT_POWER} use_trim_debug=${OPT_TRIM_DEBUG} use_trim_sched_debug=${OPT_TRIM_SCHED_DEBUG} use_opt_patches=${OPT_OPT_PATCHES} use_adios=${OPT_ADIOS}（\`-mtune=oryon-1\` 仅当实际编译内核的 clang 真正支持时才注入, 以 build 日志中的 k100pm-opt 行为准）
           - 原厂编译时间戳: \`${STOCK_TS}\`
           - 建议 BRENE \`uname\` 伪装 release: \`${STOCK_RELEASE}\`
           - 建议 BRENE \`uname\` 伪装 version: \`#1 SMP PREEMPT ${STOCK_TS}\`
@@ -427,19 +581,22 @@ jobs:
           ## 刷入前检查
           1. 备份当前原厂 \`boot.img\` 与 \`init_boot.img\`。
           2. 若当前为 KernelSU LKM 模式，先将 \`init_boot.img\` 恢复为原厂镜像，避免与 GKI 内置模式冲突。
-          3. 下载本次运行的 \`*-AnyKernel3\`、\`*-BuildInfo\`、\`NoMount-Metamodule-*\` 及配套管理器 APK，先在本地运行 \`python scripts/verify_artifacts.py\` 质检。
+          3. 下载本次运行的 \`*-AnyKernel3.zip\`（可直刷）、\`*-BuildInfo\`、\`NoMount-Metamodule-*\`（解压即得可刷的 \`NoMount-<sha>.zip\` 与 \`.sha256\`）、\`K100PM-Opt-Companion\`（zip 与 sha256）及配套管理器 APK，先在本地运行 \`python scripts/verify_artifacts.py --opt\` 质检。
 
           ## 刷入后必做
           1. 更新/安装本次产物中的 \`${ROOT_VARIANT}\` 管理器 APK（版本必须与内核一致）。
-          2. 在管理器内刷入本次产物中的 \`NoMount-Metamodule-*\` ZIP（需先将目录打包成根目录含 \`module.prop\` 的 zip）。
+          2. 在管理器内刷入 \`NoMount-Metamodule-*\` 解压出的 \`NoMount-<sha>.zip\`（artifact 已是打好包的 zip 与 .sha256，无需再打包）。
           3. 仅安装一个 SUSFS 管理模块（\`BRENE\` 最新版；不要同时安装 \`sidex15/susfs4ksu-module\` 或 \`ReSuSFS\`）。
           4. 在 \`BRENE\` 中填入上述原厂 \`uname\` 伪装值，重启并用小号先行测试。
+          5. 按需安装 \`K100PM-Opt-Companion\` 中的 \`K100PM-Opt-Companion-v<ver>.zip\`（用户态调优模块，零内核 ABI 影响）；体感不佳时在管理器内停用或卸载即可还原。
+          6. 需要回退某项优化时，在 Actions 页面取消对应开关后重新运行；内核版本字符串（uname banner）不随任何开关变化。
           EOF
-          cat guide/k100pm-post-install.md >> "$GITHUB_STEP_SUMMARY"
+          cat "$GUIDE" >> "$GITHUB_STEP_SUMMARY"
+          echo "path=$GUIDE" >> "$GITHUB_OUTPUT"
 
       - name: Upload post-install guide
         uses: actions/upload-artifact@v7
         with:
           name: K100PM-PostInstall-Guide
-          path: guide/k100pm-post-install.md
+          path: ${{ steps.guide.outputs.path }}
           if-no-files-found: error

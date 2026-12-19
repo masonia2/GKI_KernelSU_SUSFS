@@ -1,0 +1,6 @@
+id=k100pm_opt_companion
+name=K100PM-Opt-Companion
+version=1.0.0
+versionCode=10000
+author=K100PM-Opt contributors
+description=K100 Pro Max 内核优化伴侣：BBR 与 fq 网络调优、MGLRU 与 zram 闲置页二段重压缩、adios 调度器、运行时功耗开关。全部是运行时调优，不改任何系统文件，随时可在 KernelSU 管理器里停用或卸载，重启即还原。

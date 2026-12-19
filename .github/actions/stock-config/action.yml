@@ -2,11 +2,14 @@ name: 'Spoof /proc/config.gz With Stock Config'
 description: >-
   Embeds an official stock GKI kernel config into the built kernel so that
   /proc/config.gz reports a clean stock config instead of the build .config
-  (hides KSU/SUSFS/BORE options). Source priority: committed
-  config/stock_defconfig, else the latest official GKI prebuilt kernel for the
-  family's kernel version downloaded from android.googlesource.com
-  (kernel/prebuilts/<kver>/arm64, 16k/ subdir for page_size=16k), with the
-  embedded config extracted via the synced tree's scripts/extract-ikconfig.
+  (hides KSU/SUSFS/BORE options). Source priority: a committed config that
+  exactly matches this build (config/stock_<kver>[_16k]_defconfig, or
+  config/stock_defconfig for android16-6.12 with page_size=4k), else the
+  prefetched stock_<kver>[_16k].config files in stock_config_dir, else the
+  latest official GKI prebuilt kernel for the family's kernel version
+  downloaded from android.googlesource.com (kernel/prebuilts/<kver>/arm64,
+  16k/ subdir for page_size=16k), with the embedded config extracted via the
+  synced tree's scripts/extract-ikconfig.
   Best-effort: on any failure the build continues unspoofed with a warning
   annotation.
 
@@ -51,16 +54,30 @@ runs:
           exit 0
         }
 
-        # 1) Produce the stock config. Priority: committed override, then the
-        #    prefetched configs from the run's stock-configs artifact, then a
-        #    live download of the latest official GKI prebuilt kernel for this
-        #    kernel version (extract its embedded config — full resolved
-        #    config, same format /proc/config.gz serves).
+        # 1) Produce the stock config. Priority: a committed override that is
+        #    an exact match for this build, then the prefetched configs from
+        #    the run's stock-configs artifact, then a live download of the
+        #    latest official GKI prebuilt kernel for this kernel version
+        #    (extract its embedded config — full resolved config, same format
+        #    /proc/config.gz serves).
         SUFFIX=""
         [ "$PAGE_SIZE" = "16k" ] && SUFFIX="_16k"
-        if [ -f "$WORKSPACE/config/stock_defconfig" ]; then
-          echo "[+] Using committed config/stock_defconfig"
-          cp "$WORKSPACE/config/stock_defconfig" "$STOCK" || skip "could not read committed config/stock_defconfig"
+        # A committed file is only used when it matches this build exactly.
+        # The bare config/stock_defconfig is the stock IKCONFIG of one device
+        # (android16-6.12, 4k pages); served to any other family or page size
+        # it would spoof /proc/config.gz with a foreign kernel's config, so
+        # those builds fall through to the prefetched/downloaded stock config.
+        COMMITTED=""
+        if [ -f "$WORKSPACE/config/stock_${KVER}${SUFFIX}_defconfig" ]; then
+          COMMITTED="$WORKSPACE/config/stock_${KVER}${SUFFIX}_defconfig"
+        elif [ "$VERSION" = "android16-6.12" ] && [ "$PAGE_SIZE" = "4k" ] \
+             && [ -f "$WORKSPACE/config/stock_defconfig" ]; then
+          COMMITTED="$WORKSPACE/config/stock_defconfig"
+        fi
+        if [ -n "$COMMITTED" ]; then
+          COMMITTED="${COMMITTED#"$WORKSPACE/"}"   # path relative to the workspace, for the log
+          echo "[+] Using committed $COMMITTED"
+          cp "$WORKSPACE/$COMMITTED" "$STOCK" || skip "could not read committed $COMMITTED"
         elif [ -n "$STOCK_CONFIG_DIR" ] && [ -f "$STOCK_CONFIG_DIR/stock_${KVER}${SUFFIX}.config" ]; then
           echo "[+] Using prefetched stock config: stock_${KVER}${SUFFIX}.config"
           cp "$STOCK_CONFIG_DIR/stock_${KVER}${SUFFIX}.config" "$STOCK" || skip "could not copy prefetched stock config"

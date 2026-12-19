@@ -1,0 +1,7 @@
+# Paths added by feat/k100pm-optimizations: keep exact LF bytes on every platform.
+# These files are consumed byte-for-byte (git apply in CI, KernelSU ash on device).
+companion/** text eol=lf
+.github/patches/k100pm-opt/*.patch text eol=lf
+.github/actions/k100pm-opt/** text eol=lf
+# Shell scripts must stay LF: bash -n rejects CRLF on Windows checkouts.
+.github/scripts/*.sh text eol=lf

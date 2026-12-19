@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<!--
+  K100PM-Opt-Companion WebUI —— 单文件、离线可用（CSS/JS 全部内联，不依赖任何外链）。
+
+  参考 KernelSU 官方 WebUI 文档：
+    https://github.com/tiann/KernelSU/blob/main/website/docs/guide/module-webui.md
+  JS 桥按官方 npm 包 kernelsu 的运行时约定调用 window.ksu（spawn / exec / toast / moduleInfo）。
+  安全约束：管理器底层会把参数用空格拼回 shell 命令且不做转义，所以页面只发送
+  匹配 ^[A-Za-z0-9_.-]+$ 的参数，桥接脚本 webui.sh 再校验一遍。
+
+  页面骨架与胶囊开关样式改编自 Analytical-CN/Modules-Updater（MIT License）。
+  Copyright (c) 2026 Analytical_CN
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+-->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F7F7F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0D0D0D" media="(prefers-color-scheme: dark)">
+<title>K100PM 内核调优</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box}
+  :root{
+    color-scheme:light;
+    --bg:#F7F7F7; --card:#FFFFFF; --primary:#FF6900; --off:#E0E0E0;
+    --t1:#1A1A1A; --t2:#8A8A8A; --line:#EEEEEE;
+    --glass:rgba(247,247,247,.72);
+    --font:"MiSans","MiSans Global","HarmonyOS Sans SC","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      color-scheme:dark;
+      --bg:#0D0D0D; --card:#1C1C1C; --off:#3A3A3A;
+      --t1:#E6E6E6; --t2:#8F8F8F; --line:#2A2A2A;
+      --glass:rgba(13,13,13,.72);
+    }
+  }
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--bg);color:var(--t1);font:15px/1.5 var(--font);
+    overflow-x:hidden;max-width:100vw;
+    padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+
+  header{position:sticky;top:0;z-index:5;
+    padding:calc(18px + env(safe-area-inset-top)) 20px 10px;
+    transition:background .2s}
+  header.scrolled{background:var(--glass);
+    backdrop-filter: blur(20px);-webkit-backdrop-filter: blur(20px)}
+  header h1{margin:0;font-size:26px;font-weight:700;line-height:1.25}
+  header p{margin:4px 0 0;font-size:13px;color:var(--t2)}
+
+  main{max-width:720px;margin:0 auto}
+  .card{background:var(--card);border-radius:24px;margin:0 12px 12px;padding:4px 0;
+    box-shadow:0 1px 2px rgba(0,0,0,.03)}
+  .card h2{font-size:13px;font-weight:500;color:var(--t2);margin:12px 16px 6px}
+
+  .kv{display:flex;justify-content:space-between;align-items:center;gap:12px;
+    min-height:44px;padding:0 16px;font-size:14px;color:var(--t2)}
+  .kv b{color:var(--t1);font-weight:500;text-align:right;min-width:0;word-break:break-word}
+
+  /* 设置行：标题 + 一行说明 + 右侧控件；行高不小于 56px，分隔线左侧缩进 16px */
+  .row{display:flex;align-items:center;gap:14px;min-height:56px;padding:10px 16px;position:relative}
+  .row + .row::before{content:'';position:absolute;left:16px;right:0;top:0;
+    border-top:1px solid var(--line)}
+  .txt{flex:1;min-width:0}
+  .t{font-size:15.5px;font-weight:500;line-height:1.35}
+  .d{font-size:12.5px;color:var(--t2);margin-top:2px;line-height:1.4}
+  .ctl{display:flex;align-items:center;gap:8px;flex:none;min-width:0}
+
+  /* MIUIX 胶囊开关：44×26，白色滑块 */
+  .switch{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:26px;
+    border-radius:13px;background:var(--off);position:relative;margin:0;cursor:pointer;
+    transition:background .2s;outline:none}
+  .switch::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;
+    border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);
+    transition:transform .2s}
+  .switch:checked{background:var(--primary)}
+  .switch:checked::after{transform:translateX(18px)}
+
+  /* 滑杆：橙色轨道 */
+  .slider{appearance:none;-webkit-appearance:none;width:150px;max-width:44vw;height:26px;
+    background:transparent;margin:0}
+  .slider::-webkit-slider-runnable-track{height:4px;border-radius:2px;
+    background:linear-gradient(to right,var(--primary) var(--p,50%),var(--line) var(--p,50%))}
+  .slider::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-8px;
+    border-radius:50%;background:var(--primary)}
+  .val{color:var(--primary);font-size:13px;min-width:58px;text-align:right;
+    font-variant-numeric:tabular-nums}
+  .picker{appearance:none;border:0;background:transparent;color:var(--primary);font:inherit;
+    font-size:15px;padding:8px 0;max-width:44vw;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;cursor:pointer}
+
+  .bar{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;gap:12px;align-items:center;
+    padding:10px 16px calc(10px + env(safe-area-inset-bottom));
+    background:var(--card);border-top:1px solid var(--line)}
+  .btn{appearance:none;border:0;border-radius:999px;height:46px;padding:0 22px;font:inherit;
+    font-size:15px;font-weight:600;cursor:pointer;transition:opacity .15s;white-space:nowrap}
+  .btn:active{opacity:.7}
+  .btn[disabled]{opacity:.4;pointer-events:none}
+  .btn.primary{flex:1;background:var(--primary);color:#fff}
+  .btn.text{background:transparent;color:var(--primary)}
+
+  /* 底部弹出的圆角选择面板 */
+  .sheet{position:fixed;inset:0;z-index:10}
+  .sheet[hidden]{display:none}
+  .mask{position:absolute;inset:0;background:rgba(0,0,0,.4)}
+  .panel{position:absolute;left:0;right:0;bottom:0;background:var(--card);
+    border-radius:24px 24px 0 0;padding:18px 12px calc(12px + env(safe-area-inset-bottom));
+    animation:up .2s ease-out;max-height:70vh;overflow-y:auto}
+  @keyframes up{from{transform:translateY(30%);opacity:0}to{transform:none;opacity:1}}
+  .sheet-title{font-size:13px;color:var(--t2);text-align:center;margin-bottom:6px}
+  .opt{display:flex;align-items:center;justify-content:space-between;width:100%;
+    min-height:52px;padding:0 16px;border:0;border-radius:14px;background:transparent;
+    color:var(--t1);font:inherit;font-size:15px;cursor:pointer}
+  .opt:active{background:var(--bg)}
+  .opt[aria-checked="true"]{color:var(--primary);font-weight:600}
+  .sheet-cancel{margin-top:8px;width:100%;height:48px;border:0;border-radius:999px;
+    background:var(--bg);color:var(--t1);font:inherit;font-size:15px;font-weight:600}
+
+  #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));z-index:20;
+    transform:translateX(-50%);max-width:88vw;padding:9px 16px;border-radius:999px;
+    background:rgba(32,34,38,.94);color:#fff;font-size:13px;text-align:center;
+    opacity:0;transition:opacity .2s;pointer-events:none}
+  #toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header id="top">
+  <h1>K100PM 内核调优</h1>
+  <p id="subtitle">正在读取…</p>
+</header>
+
+<main>
+  <section class="card">
+    <h2>运行状态</h2>
+    <div class="kv"><span>内核版本</span><b id="st-kernel">–</b></div>
+    <div class="kv"><span>TCP 拥塞算法</span><b id="st-tcp">–</b></div>
+    <div class="kv"><span>I/O 调度器</span><b id="st-io">–</b></div>
+    <div class="kv"><span>zram 算法</span><b id="st-zram">–</b></div>
+    <div class="kv"><span>mmd 托管</span><b id="st-mmd">–</b></div>
+    <div class="kv"><span>闲置页重压缩</span><b id="st-recomp">–</b></div>
+  </section>
+
+  <section class="card">
+    <h2>网络</h2>
+    <div class="row"><div class="txt"><div class="t">网络调优</div><div class="d">拥塞控制设为 BBR、TCP 时延参数、给 wlan0 与 rmnet 设 fq</div></div>
+      <input type="checkbox" class="switch" data-key="ENABLE_NET"></div>
+    <div class="row"><div class="txt"><div class="t">fq 巡检间隔</div><div class="d">系统把队列改回去时自动补设；0 = 只在开机时设一次</div></div>
+      <div class="ctl"><input type="range" class="slider" data-key="QDISC_WATCH_SEC" min="0" max="86400" step="5"><span class="val" id="v-QDISC_WATCH_SEC"></span></div></div>
+  </section>
+
+  <section class="card">
+    <h2>内存与 ZRAM</h2>
+    <div class="row"><div class="txt"><div class="t">内存调优</div><div class="d">vm.watermark_boost_factor、vfs_cache_pressure、page-cluster</div></div>
+      <input type="checkbox" class="switch" data-key="ENABLE_VM"></div>
+    <div class="row"><div class="txt"><div class="t">MGLRU 最小存活时间</div><div class="d">0 = 不提前杀后台；越大后台越容易被回收</div></div>
+      <div class="ctl"><input type="range" class="slider" data-key="MGLRU_MIN_TTL_MS" min="0" max="3600000" step="100"><span class="val" id="v-MGLRU_MIN_TTL_MS"></span></div></div>
+    <div class="row"><div class="txt"><div class="t">zram 二段重压缩</div><div class="d">用辅助算法再压一遍，换更多可用 swap</div></div>
+      <input type="checkbox" class="switch" data-key="ENABLE_ZRAM_RECOMP"></div>
+    <div class="row"><div class="txt"><div class="t">辅助算法</div><div class="d">写入 recomp_algorithm</div></div>
+      <button type="button" class="picker" data-key="ZRAM_RECOMP_ALGO">–</button></div>
+    <div class="row"><div class="txt"><div class="t">重压缩的页类型</div><div class="d">huge 不依赖闲置页，收益有限，仅作备选</div></div>
+      <button type="button" class="picker" data-key="ZRAM_RECOMP_TYPE">–</button></div>
+    <div class="row"><div class="txt"><div class="t">用 all 标记闲置页</div><div class="d">依据 android16-6.12 源码不依赖 ACTIME，尚待真机确认</div></div>
+      <input type="checkbox" class="switch" data-key="ZRAM_IDLE_ALL_MARK"></div>
+    <div class="row"><div class="txt"><div class="t">首次执行延时</div><div class="d">开机后多少秒做第一次</div></div>
+      <div class="ctl"><input type="range" class="slider" data-key="ZRAM_RECOMP_DELAY_SEC" min="1" max="86400" step="10"><span class="val" id="v-ZRAM_RECOMP_DELAY_SEC"></span></div></div>
+    <div class="row"><div class="txt"><div class="t">闲置宽限期</div><div class="d">越短压得越多：更省内存，CPU 突发更大</div></div>
+      <div class="ctl"><input type="range" class="slider" data-key="ZRAM_RECOMP_IDLE_SEC" min="60" max="3600" step="5"><span class="val" id="v-ZRAM_RECOMP_IDLE_SEC"></span></div></div>
+    <div class="row"><div class="txt"><div class="t">重复间隔</div><div class="d">0 = 只跑一次</div></div>
+      <div class="ctl"><input type="range" class="slider" data-key="ZRAM_RECOMP_INTERVAL_SEC" min="0" max="604800" step="60"><span class="val" id="v-ZRAM_RECOMP_INTERVAL_SEC"></span></div></div>
+    <div class="row"><div class="txt"><div class="t">检测 mmd 托管</div><div class="d">检测到系统 mmd 托管 zram 时整段跳过</div></div>
+      <input type="checkbox" class="switch" data-key="ZRAM_MMD_CHECK"></div>
+    <div class="row"><div class="txt"><div class="t">zram 主算法</div><div class="d">仅在 zram0 尚未初始化时才能写入</div></div>
+      <button type="button" class="picker" data-key="ZRAM_MAIN_ALGO">–</button></div>
+  </section>
+
+  <section class="card">
+    <h2>I/O 调度器</h2>
+    <div class="row"><div class="txt"><div class="t">切换到 adios</div><div class="d">开启立即生效；关闭后需重启才回到内核默认调度器</div></div>
+      <input type="checkbox" class="switch" data-key="ENABLE_ADIOS"></div>
+  </section>
+
+  <section class="card">
+    <h2>功耗</h2>
+    <div class="row"><div class="txt"><div class="t">workqueue 节能模式</div><div class="d">只对写入之后才创建的内核工作队列生效</div></div>
+      <input type="checkbox" class="switch" data-key="WQ_POWER_EFFICIENT"></div>
+    <div class="row"><div class="txt"><div class="t">休眠前 sync</div><div class="d">关闭可缩短休眠延迟；突然掉电时未落盘的数据可能丢失</div></div>
+      <input type="checkbox" class="switch" data-key="SYNC_ON_SUSPEND"></div>
+  </section>
+</main>
+
+<div class="bar">
+  <button type="button" class="btn text" id="reset">恢复默认</button>
+  <button type="button" class="btn primary" id="save" disabled>保存并立即应用</button>
+</div>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="mask" id="sheet-mask"></div>
+  <div class="panel" role="dialog" aria-modal="true">
+    <div class="sheet-title" id="sheet-title"></div>
+    <div id="sheet-opts"></div>
+    <button type="button" class="sheet-cancel" id="sheet-cancel">取消</button>
+  </div>
+</div>
+
+<div id="toast" role="status"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var MODULE_ID = 'k100pm_opt_companion';
+  var ksu = typeof window.ksu !== 'undefined' ? window.ksu : null;
+  // 管理器底层不转义参数：页面只放行这个字符集；桥接脚本路径单独校验
+  var SAFE = /^[A-Za-z0-9_.\-]+$/;
+  var BRIDGE_PATH = /^\/data\/adb\/modules\/[A-Za-z0-9._-]+\/webui\.sh$/;
+  var UNIT = { QDISC_WATCH_SEC: ' 秒', ZRAM_RECOMP_DELAY_SEC: ' 秒', ZRAM_RECOMP_IDLE_SEC: ' 秒',
+               ZRAM_RECOMP_INTERVAL_SEC: ' 秒', MGLRU_MIN_TTL_MS: ' 毫秒' };
+  var LABEL = { idle: '闲置页', huge: '仅大页', huge_idle: '闲置且偏大', none: '跟随系统' };
+  var counter = 0;
+  var state = { data: null, bridge: null, controls: {}, dirty: false, busy: false };
+
+  function $(id) { return document.getElementById(id); }
+
+  function toast(msg) {
+    if (ksu && typeof ksu.toast === 'function') { ksu.toast(msg); return; }
+    var node = $('toast');
+    node.textContent = msg;
+    node.className = 'show';
+    setTimeout(function () { node.className = ''; }, 2400);
+  }
+
+  function validArg(arg, index) {
+    return index === 0 ? BRIDGE_PATH.test(arg) : SAFE.test(arg);
+  }
+
+  // 首选 ksu.spawn：参数以独立 argv 传递。回调是挂在 window 上的类 ChildProcess 对象，
+  // 管理器会调用它的 stdout.emit('data') / stderr.emit('data') / emit('exit')。
+  function spawn(argv) {
+    return new Promise(function (resolve, reject) {
+      var i;
+      for (i = 0; i < argv.length; i++) {
+        if (!validArg(argv[i], i)) { reject(new Error('参数不合法')); return; }
+      }
+      if (!ksu || typeof ksu.spawn !== 'function') { return exec(argv).then(resolve, reject); }
+      var name = '__k100pm_' + (++counter);
+      var out = '', err = '';
+      var child = {
+        stdout: { on: function () {}, emit: function (event, data) { out += data + '\n'; } },
+        stderr: { on: function () {}, emit: function (event, data) { err += data + '\n'; } },
+        onExit: null,
+        on: function (event, handler) { if (event === 'exit') { child.onExit = handler; } },
+        emit: function (event, arg) { if (event === 'exit' && child.onExit) { child.onExit(arg); } }
+      };
+      window[name] = child;
+      child.on('exit', function (code) { delete window[name]; resolve({ code: code, stdout: out, stderr: err }); });
+      try {
+        ksu.spawn('/system/bin/sh', JSON.stringify(argv), '{}', name);
+      } catch (error) {
+        delete window[name];
+        reject(error);
+      }
+    });
+  }
+
+  // 兼容没有 ksu.spawn 的旧管理器：改用 ksu.exec，命令串里的每一段都已经过字符集校验
+  function exec(argv) {
+    return new Promise(function (resolve, reject) {
+      if (!ksu || typeof ksu.exec !== 'function') {
+        reject(new Error('当前 KernelSU 管理器不支持 WebUI 桥，请手动修改 config.conf'));
+        return;
+      }
+      var name = '__k100pm_exec_' + (++counter);
+      window[name] = function (errno, stdout, stderr) {
+        delete window[name];
+        resolve({ code: errno, stdout: stdout || '', stderr: stderr || '' });
+      };
+      try {
+        ksu.exec('/system/bin/sh ' + argv.join(' '), '{}', name);
+      } catch (error) {
+        delete window[name];
+        reject(error);
+      }
+    });
+  }
+
+  function run(argv) {
+    return spawn(argv).then(function (result) {
+      if (result.code !== 0) { throw new Error(result.stderr.trim() || ('退出码 ' + result.code)); }
+      return result.stdout;
+    });
+  }
+
+  function findBridge() {
+    var dir = '/data/adb/modules/' + MODULE_ID;
+    try {
+      var info = ksu && typeof ksu.moduleInfo === 'function' ? JSON.parse(ksu.moduleInfo()) : null;
+      if (info && typeof info.moduleDir === 'string' && BRIDGE_PATH.test(info.moduleDir + '/webui.sh')) {
+        dir = info.moduleDir;
+      }
+    } catch (error) { /* 用默认路径 */ }
+    return dir + '/webui.sh';
+  }
+
+  // ---------- 控件 ----------
+  function collect() {
+    var nodes = document.querySelectorAll('[data-key]'), i;
+    for (i = 0; i < nodes.length; i++) { state.controls[nodes[i].getAttribute('data-key')] = nodes[i]; }
+  }
+
+  function paintSlider(key) {
+    var el = state.controls[key];
+    if (!el || el.type !== 'range') { return; }
+    var span = Number(el.max) - Number(el.min);
+    var percent = span > 0 ? (Number(el.value) - Number(el.min)) / span * 100 : 100;
+    el.style.setProperty('--p', percent + '%');
+    $('v-' + key).textContent = el.value + (UNIT[key] || '');
+  }
+
+  function paintPicker(key, value) {
+    var el = state.controls[key];
+    el.setAttribute('data-value', value);
+    el.textContent = LABEL[value] || value || '未设置';
+    if (!value || (state.data.schema[key].options.indexOf(value) < 0)) { el.textContent = '未识别（' + (value || '空') + '）'; }
+  }
+
+  function showValue(key, value) {
+    var el = state.controls[key], schema = state.data.schema[key];
+    if (value === undefined || value === null) { value = ''; }
+    if (schema.type === 'bool') {
+      el.checked = value === '1';
+    } else if (el.type === 'range') {
+      el.min = schema.min; el.max = schema.max; el.step = schema.step; el.value = value;
+      paintSlider(key);
+    } else {
+      if (value === '' && schema.options.indexOf('none') >= 0) { value = 'none'; }
+      paintPicker(key, value);
+    }
+  }
+
+  function valueOf(key) {
+    var el = state.controls[key];
+    if (state.data.schema[key].type === 'bool') { return el.checked ? '1' : '0'; }
+    if (el.type === 'range') { return el.value; }
+    var value = el.getAttribute('data-value');
+    return value === null ? '' : value;
+  }
+
+  function markDirty() {
+    state.dirty = true;
+    $('save').disabled = false;
+  }
+
+  // ---------- 状态卡片 ----------
+  function joinMap(map) {
+    var out = [], key;
+    for (key in map) { out.push(key + '：' + map[key]); }
+    return out.length ? out.join('，') : '无';
+  }
+
+  function renderStatus(status) {
+    $('st-kernel').textContent = status.kernel || '未知';
+    $('st-tcp').textContent = status.tcp_congestion_control || '未知';
+    $('st-io').textContent = joinMap(status.io_scheduler);
+    $('st-zram').textContent = status.zram.primary
+      ? ('主 ' + status.zram.primary + (status.zram.secondary ? ' · 辅 ' + status.zram.secondary : ''))
+      : '节点不可用';
+    $('st-mmd').textContent = status.mmd ? '已托管（本模块不介入）' : '未托管';
+    $('st-recomp').textContent = status.zram_recomp_note;
+  }
+
+  // ---------- 读取 / 保存 / 恢复默认 ----------
+  function load() {
+    return run([state.bridge, 'get']).then(function (text) {
+      state.data = JSON.parse(text);
+      $('subtitle').textContent = state.data.module.name + ' v' + state.data.module.version;
+      renderStatus(state.data.status);
+      Object.keys(state.controls).forEach(function (key) { showValue(key, state.data.config[key]); });
+      state.dirty = false;
+      $('save').disabled = true;
+    });
+  }
+
+  function save() {
+    if (state.busy || !state.data) { return; }
+    var changes = [], key;
+    for (key in state.controls) {
+      if (valueOf(key) !== String(state.data.config[key])) { changes.push([key, valueOf(key)]); }
+    }
+    state.busy = true;
+    $('save').disabled = true;
+    var chain = Promise.resolve();
+    changes.forEach(function (change) {
+      chain = chain.then(function () { return run([state.bridge, 'set', change[0], change[1]]); });
+    });
+    chain.then(function () { return run([state.bridge, 'apply']); })
+      .then(function () {
+        var reboot = changes.some(function (change) { return state.data.schema[change[0]].requires_reboot; });
+        toast(reboot ? '已保存并应用，部分设置重启后生效' : '已保存并立即应用');
+      })
+      .catch(function (error) { toast('保存失败：' + error.message); })
+      .then(function () { return load(); })
+      .then(function () { state.busy = false; }, function () { state.busy = false; });
+  }
+
+  function resetDefaults() {
+    if (!state.data) { return; }
+    Object.keys(state.controls).forEach(function (key) { showValue(key, state.data.defaults[key]); });
+    markDirty();
+    toast('已恢复为默认值，点「保存并立即应用」生效');
+  }
+
+  // ---------- 底部选择面板 ----------
+  function openSheet(key) {
+    var schema = state.data.schema[key];
+    var holder = $('sheet-opts');
+    $('sheet-title').textContent = state.controls[key].parentNode.querySelector('.t').textContent;
+    holder.textContent = '';
+    schema.options.forEach(function (option) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'opt';
+      button.setAttribute('role', 'radio');
+      button.setAttribute('aria-checked', String(valueOf(key) === option));
+      button.textContent = LABEL[option] || option;
+      button.onclick = function () {
+        paintPicker(key, option);
+        closeSheet();
+        markDirty();
+      };
+      holder.appendChild(button);
+    });
+    $('sheet').hidden = false;
+  }
+
+  function closeSheet() { $('sheet').hidden = true; }
+
+  // ---------- 启动 ----------
+  function start() {
+    collect();
+    if (!ksu) {
+      $('subtitle').textContent = '当前环境不是 KernelSU 管理器';
+      $('st-recomp').textContent = '请手动修改 config.conf';
+      return;
+    }
+    state.bridge = findBridge();
+    Object.keys(state.controls).forEach(function (key) {
+      var el = state.controls[key];
+      if (el.type === 'checkbox') { el.onchange = markDirty; }
+      else if (el.type === 'range') { el.oninput = function () { paintSlider(key); markDirty(); }; }
+      else { el.onclick = function () { openSheet(key); }; }
+    });
+    $('save').onclick = save;
+    $('reset').onclick = resetDefaults;
+    $('sheet-mask').onclick = closeSheet;
+    $('sheet-cancel').onclick = closeSheet;
+    window.addEventListener('scroll', function () {
+      $('top').className = window.scrollY > 8 ? 'scrolled' : '';
+    }, { passive: true });
+    window.onbeforeunload = function () { if (state.dirty) { return true; } };
+    load().catch(function (error) {
+      $('subtitle').textContent = '读取失败';
+      $('st-recomp').textContent = error.message;
+    });
+  }
+
+  start();
+})();
+</script>
+</body>
+</html>
