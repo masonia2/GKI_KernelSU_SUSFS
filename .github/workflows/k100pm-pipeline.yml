@@ -1,0 +1,445 @@
+name: K100 Pro Max Standard Pipeline
+
+permissions:
+  contents: write
+  actions: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_build_version:
+        description: "内核家族 (K100 Pro Max 默认 6.12.x-android16)"
+        type: choice
+        options:
+          - 6.12.x-android16
+          - 6.6.x-android15
+          - 6.18.x-android17
+        default: 6.12.x-android16
+      os_patch_level:
+        description: "补丁月份/子版本/lts (6.12.69 对应 2026-03；升级后改为如 2026-06/2026-09/2026-12/lts)"
+        required: true
+        type: string
+        default: "2026-03"
+      page_size:
+        description: "ARM64 页大小 (K100 Pro Max 为 4k)"
+        type: choice
+        options:
+          - 4k
+          - 16k
+        default: 4k
+      root_flavor:
+        description: "Root 分支 (默认保留官方 tiann/KernelSU)"
+        type: choice
+        options:
+          - KernelSU
+          - KernelSU-Next
+          - BakaSU
+          - SukiSU-Ultra
+        default: KernelSU
+      commit_mode:
+        description: "组件版本策略 (latest=始终追各组件最新；verified=回退到上游main.yml审计SHA)"
+        type: choice
+        options:
+          - latest
+          - verified
+        default: latest
+      use_net:
+        description: "Networking (默认BBRv1 + IP_SET + IP6_NF_NAT + CAKE + CIFS + WireGuard)"
+        type: boolean
+        default: true
+      use_bbg:
+        description: "Baseband Guard 防格机保护"
+        type: boolean
+        default: true
+      use_misc:
+        description: "Misc 基线 (OVERLAY_FS / TMPFS_XATTR / TMPFS_POSIX_ACL / KALLSYMS_ALL)"
+        type: boolean
+        default: true
+      use_unicode:
+        description: "Unicode 零宽字符绕过修复"
+        type: boolean
+        default: true
+      use_ptrace:
+        description: "Ptrace 兼容性修复 (6.12 自动跳过，仅 <5.16 内核生效)"
+        type: boolean
+        default: true
+      brand_name:
+        description: "内核名后缀 (留空 = 尽量贴近原厂，不追加 -Wild)"
+        type: string
+        default: ""
+      keep_kmi:
+        description: "保留原厂 KMI 代际后缀"
+        type: boolean
+        default: true
+      custom_build_timestamp:
+        description: "原厂编译时间戳 (从 scripts/inspect_boot.py 提取；留空则使用上游固定时间)"
+        type: string
+        default: "Sat Sep  5 12:19:39 UTC 2026"
+      stock_release_string:
+        description: "原厂 uname -r (仅写入 BRENE 伪装指南产物，不破坏 KMI 校验)"
+        type: string
+        default: "6.12.69-android16-6-g0a1dc0413ec7-ab16271006-4k"
+      allow_version_mismatch:
+        description: "跳过模块符号版本校验 (默认关闭，仅排错时使用)"
+        type: boolean
+        default: false
+
+jobs:
+  resolve-sources:
+    runs-on: ubuntu-latest
+    outputs:
+      config_file: ${{ steps.resolve.outputs.config_file }}
+      nomount_commit: ${{ steps.resolve.outputs.nomount_commit }}
+      kernelsu_commit: ${{ steps.resolve.outputs.kernelsu_commit }}
+      root_flavor: ${{ steps.resolve.outputs.root_flavor }}
+      root_commit: ${{ steps.resolve.outputs.root_commit }}
+      variant: ${{ steps.resolve.outputs.variant }}
+      susfs_commit: ${{ steps.resolve.outputs.susfs_commit }}
+      kernel_patches_commit: ${{ steps.resolve.outputs.kernel_patches_commit }}
+      anykernel3_commit: ${{ steps.resolve.outputs.anykernel3_commit }}
+      droidspaces_commit: ${{ steps.resolve.outputs.droidspaces_commit }}
+      root_matrix: ${{ steps.resolve.outputs.root_matrix }}
+      next_base_commit: ${{ steps.resolve.outputs.next_base_commit }}
+      feature_set: ${{ steps.features.outputs.feature_set }}
+      manager_list: ${{ steps.manager.outputs.manager_list }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve pinned or latest components (reusing upstream main.yml pins)
+        id: resolve
+        shell: bash
+        env:
+          KVER_SEL: ${{ inputs.kernel_build_version }}
+          ROOT_SEL: ${{ inputs.root_flavor }}
+          COMMIT_MODE: ${{ inputs.commit_mode }}
+          BRAND_SEL: ${{ inputs.brand_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          case "$KVER_SEL" in
+            6.12.x-android16)
+              CONFIG_FILE=".github/config/android16-6.12.json"
+              SUSFS_KEY="susfs_commit_android16_6_12"
+              SUSFS_BRANCH="gki-android16-6.12"
+              ;;
+            6.6.x-android15)
+              CONFIG_FILE=".github/config/android15-6.6.json"
+              SUSFS_KEY="susfs_commit_android15_6_6"
+              SUSFS_BRANCH="gki-android15-6.6"
+              ;;
+            6.18.x-android17)
+              CONFIG_FILE=".github/config/android17-6.18.json"
+              SUSFS_KEY=""
+              SUSFS_BRANCH=""
+              ;;
+            *)
+              echo "ERROR: unsupported kernel_build_version '$KVER_SEL'" >&2
+              exit 1
+              ;;
+          esac
+          echo "config_file=${CONFIG_FILE}" >> "$GITHUB_OUTPUT"
+          echo "brand_name='${BRAND_SEL}' (empty means keep stock kernel name)"
+
+          retry() {
+            local n=0
+            until [ "$n" -ge 5 ]; do
+              "$@" && return 0
+              n=$((n+1))
+              echo "retry $n/5 failed for: $*" >&2
+              sleep 5
+            done
+            return 1
+          }
+
+          resolve_sha() { # repo ref
+            retry git ls-remote "$1" "$2" | awk '{print $1; exit}'
+          }
+
+          emit() { # key value
+            if [ -z "$2" ] || ! [[ "$2" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Failed to resolve $1 (got: ${2:-empty})" >&2
+              exit 1
+            fi
+            echo "$1=$2" >> "$GITHUB_OUTPUT"
+          }
+
+          # Extract verified pins directly from upstream .github/workflows/main.yml
+          # so merging upstream/main automatically refreshes audited SHAs.
+          extract_pin() { # var_name
+            grep -m1 -oP "^[[:space:]]*${1}=\"\K[0-9a-f]{40}" .github/workflows/main.yml || true
+          }
+          extract_susfs_pin() { # array_name key
+            awk -v arr="declare -A ${1}=(" -v key="[$2]=" '
+              index($0, arr) { in_arr=1; next }
+              in_arr && /^[[:space:]]*\)/ { in_arr=0 }
+              in_arr && index($0, key) {
+                if (match($0, /[0-9a-f]{40}/)) { print substr($0, RSTART, RLENGTH); exit }
+              }
+            ' .github/workflows/main.yml
+          }
+
+          pick() { # pinned repo ref
+            local pinned="$1" repo="$2" ref="$3"
+            if [ "$COMMIT_MODE" = "verified" ] && [ -n "$pinned" ]; then
+              echo "$pinned"
+            else
+              resolve_sha "$repo" "$ref"
+            fi
+          }
+
+          # NoMount always tracks dev tip (matching upstream main.yml contract).
+          NOMOUNT_COMMIT="$(resolve_sha https://github.com/maxsteeel/nomount.git refs/heads/dev)"
+          emit nomount_commit "$NOMOUNT_COMMIT"
+
+          # Upstream KernelSU-Next dev tip (used for workflow compatibility output).
+          KSUN_DEV_COMMIT="$(resolve_sha https://github.com/KernelSU-Next/KernelSU-Next.git refs/heads/dev)"
+          emit kernelsu_commit "$KSUN_DEV_COMMIT"
+
+          PIN_KERNELSU="$(extract_pin PIN_KERNELSU)"
+          PIN_BAKASU="$(extract_pin PIN_BAKASU)"
+          PIN_SUKISU_ULTRA="$(extract_pin PIN_SUKISU_ULTRA)"
+          echo "Upstream pins: KERNELSU=${PIN_KERNELSU:-none} BAKASU=${PIN_BAKASU:-none} SUKISU=${PIN_SUKISU_ULTRA:-none}"
+          echo "Commit resolution mode: ${COMMIT_MODE}"
+
+          NEXT_BASE="$KSUN_DEV_COMMIT"
+          SUSFS_ARR="PIN_SUSFS"
+          case "$ROOT_SEL" in
+            KernelSU)
+              ROOT_FLAVOR="kernelsu"
+              VARIANT="KernelSU"
+              ROOT_COMMIT="$(pick "$PIN_KERNELSU" https://github.com/tiann/KernelSU.git refs/heads/main)"
+              ;;
+            KernelSU-Next)
+              ROOT_FLAVOR="next"
+              VARIANT="KernelSU-Next"
+              ROOT_COMMIT="$(resolve_sha https://github.com/pershoot/KernelSU-Next.git refs/heads/dev-susfs)"
+              for cmp_url in \
+                "https://api.github.com/repos/pershoot/KernelSU-Next/compare/dev...dev-susfs" \
+                "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/compare/dev...pershoot:dev-susfs"; do
+                cand="$(curl -fsSL --max-time 30 --retry 3 \
+                  -H "Authorization: Bearer ${GH_TOKEN}" \
+                  -H "Accept: application/vnd.github+json" \
+                  "$cmp_url" 2>/dev/null | jq -r '.merge_base_commit.sha // empty' 2>/dev/null || true)"
+                if [[ "${cand:-}" =~ ^[0-9a-f]{40}$ ]]; then
+                  NEXT_BASE="$cand"
+                  break
+                fi
+              done
+              ;;
+            BakaSU)
+              ROOT_FLAVOR="bakasu"
+              VARIANT="BakaSU"
+              SUSFS_ARR="PIN_SUSFS_BAKASU"
+              ROOT_COMMIT="$(pick "$PIN_BAKASU" https://github.com/Baka-SU/BakaSU.git refs/heads/main)"
+              ;;
+            SukiSU-Ultra)
+              ROOT_FLAVOR="sukisu-ultra"
+              VARIANT="SukiSU-Ultra"
+              SUSFS_ARR="PIN_SUSFS_SUKISU_ULTRA"
+              ROOT_COMMIT="$(pick "$PIN_SUKISU_ULTRA" https://github.com/SukiSU-Ultra/SukiSU-Ultra.git refs/heads/builtin)"
+              ;;
+            *)
+              echo "ERROR: unsupported root_flavor '$ROOT_SEL'" >&2
+              exit 1
+              ;;
+          esac
+
+          echo "root_flavor=${ROOT_FLAVOR}" >> "$GITHUB_OUTPUT"
+          echo "variant=${VARIANT}" >> "$GITHUB_OUTPUT"
+          emit root_commit "$ROOT_COMMIT"
+          emit next_base_commit "$NEXT_BASE"
+          echo "root_matrix=[{\"root_flavor\":\"${ROOT_FLAVOR}\",\"variant\":\"${VARIANT}\",\"root_commit\":\"${ROOT_COMMIT}\",\"produce\":true}]" >> "$GITHUB_OUTPUT"
+          echo "Resolved root=${VARIANT} commit=${ROOT_COMMIT} nomount=${NOMOUNT_COMMIT}"
+
+          if [ -n "$SUSFS_KEY" ]; then
+            PIN_SUSFS_VAL="$(extract_susfs_pin "$SUSFS_ARR" "$SUSFS_KEY")"
+            echo "Upstream SUSFS pin (${SUSFS_ARR}[${SUSFS_KEY}]): ${PIN_SUSFS_VAL:-none}"
+            SUSFS_COMMIT="$(pick "$PIN_SUSFS_VAL" https://gitlab.com/simonpunk/susfs4ksu.git "refs/heads/${SUSFS_BRANCH}")"
+            emit susfs_commit "$SUSFS_COMMIT"
+          else
+            echo "susfs_commit=" >> "$GITHUB_OUTPUT"
+          fi
+
+          emit kernel_patches_commit "$(resolve_sha https://github.com/WildKernels/kernel_patches.git refs/heads/main)"
+          emit anykernel3_commit   "$(resolve_sha https://github.com/WildKernels/AnyKernel3.git refs/heads/gki-2.0)"
+          emit droidspaces_commit  "$(resolve_sha https://github.com/ravindu644/Droidspaces-OSS.git refs/heads/main)"
+
+      - name: Resolve matching manager APK
+        id: manager
+        uses: ./.github/actions/resolve-managers
+        with:
+          root_flavor: ${{ inputs.root_flavor }}
+          all_flavors: kernelsu
+          allow_fallback: 'true'
+          root_matrix: ${{ steps.resolve.outputs.root_matrix }}
+          next_commit: ${{ steps.resolve.outputs.next_base_commit }}
+
+      - name: Compose lean K100 Pro Max feature set (SUSFS + NoMount required, no KPM/DS/USBA/NTSync/Perf)
+        id: features
+        shell: bash
+        run: |
+          set -euo pipefail
+          FEATURES="SUSFS+NoMount+"
+          [ "${{ inputs.use_bbg }}" = "true" ] && FEATURES="${FEATURES}BBG+"
+          [ "${{ inputs.use_net }}" = "true" ] && FEATURES="${FEATURES}NET+"
+          [ "${{ inputs.use_ptrace }}" = "true" ] && FEATURES="${FEATURES}Ptrace+"
+          [ "${{ inputs.use_unicode }}" = "true" ] && FEATURES="${FEATURES}Unicode+"
+          [ "${{ inputs.use_misc }}" = "true" ] && FEATURES="${FEATURES}Misc+"
+          FEATURES="${FEATURES%+}"
+          echo "feature_set=${FEATURES}" >> "$GITHUB_OUTPUT"
+          echo "Resolved feature_set=${FEATURES}"
+
+  list-manager-apks:
+    needs: resolve-sources
+    if: needs.resolve-sources.outputs.manager_list != ''
+    runs-on: ubuntu-latest
+    outputs:
+      apk_list: ${{ steps.scan.outputs.apk_list }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download and scan matching manager APK
+        id: scan
+        uses: ./.github/actions/list-manager-apks
+        with:
+          manager_list: ${{ needs.resolve-sources.outputs.manager_list }}
+      - name: Upload manager APKs cross-blob
+        uses: actions/upload-artifact@v7
+        with:
+          name: manager-apks
+          path: manager_apks/
+          if-no-files-found: warn
+
+  publish-manager-artifacts:
+    needs: list-manager-apks
+    if: needs.list-manager-apks.outputs.apk_list != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        item: ${{ fromJson(needs.list-manager-apks.outputs.apk_list) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download manager cross-blob
+        uses: actions/download-artifact@v7
+        with:
+          name: manager-apks
+          path: manager_apks
+          merge-multiple: true
+      - name: Upload ${{ matrix.item.apk }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.item.apk }}
+          path: manager_apks/${{ matrix.item.apk }}
+          if-no-files-found: error
+
+  build-nomount-module:
+    needs: resolve-sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build NoMount metamodule (matched to kernel commit)
+        id: buildmod
+        uses: ./.github/actions/nomount-metamodule
+        with:
+          commit: ${{ needs.resolve-sources.outputs.nomount_commit }}
+      - name: Name NoMount metamodule artifact
+        id: nmname
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="${{ steps.buildmod.outputs.module_dir }}"
+          ver="$(awk -F= '/^version=/{print $2; exit}' "$dir/module.prop" 2>/dev/null || true)"
+          ver="${ver:-unknown}"
+          ver="${ver// /_}"; ver="${ver//\//_}"
+          sha="${{ needs.resolve-sources.outputs.nomount_commit }}"
+          echo "name=NoMount-Metamodule-${ver}-${sha:0:7}" >> "$GITHUB_OUTPUT"
+      - name: Upload NoMount metamodule
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.nmname.outputs.name }}
+          path: ${{ steps.buildmod.outputs.module_dir }}
+          if-no-files-found: error
+          compression-level: 0
+
+  build-k100pm:
+    needs:
+      - resolve-sources
+      - build-nomount-module
+    uses: ./.github/workflows/prepare.yml
+    with:
+      config_file: ${{ needs.resolve-sources.outputs.config_file }}
+      feature_set: ${{ needs.resolve-sources.outputs.feature_set }}
+      susfs_commit: ${{ needs.resolve-sources.outputs.susfs_commit }}
+      nomount_commit: ${{ needs.resolve-sources.outputs.nomount_commit }}
+      kernel_patches_commit: ${{ needs.resolve-sources.outputs.kernel_patches_commit }}
+      root_flavor: ${{ needs.resolve-sources.outputs.root_flavor }}
+      produce_stock_configs: true
+      root_commit: ${{ needs.resolve-sources.outputs.root_commit }}
+      variant: ${{ needs.resolve-sources.outputs.variant }}
+      ksu_branch: ${{ needs.resolve-sources.outputs.kernelsu_commit }}
+      anykernel3_commit: ${{ needs.resolve-sources.outputs.anykernel3_commit }}
+      droidspaces_commit: ${{ needs.resolve-sources.outputs.droidspaces_commit }}
+      brand_name: ${{ inputs.brand_name }}
+      keep_kmi: ${{ inputs.keep_kmi }}
+      os_patch_level: ${{ inputs.os_patch_level }}
+      allow_version_mismatch: ${{ inputs.allow_version_mismatch }}
+      page_size: ${{ inputs.page_size }}
+      custom_build_timestamp: ${{ inputs.custom_build_timestamp }}
+    secrets: inherit
+
+  spoof-guide:
+    needs:
+      - resolve-sources
+      - build-k100pm
+    if: success()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate K100PM post-install and BRENE spoofing guide
+        shell: bash
+        env:
+          KVER: ${{ inputs.kernel_build_version }}
+          PATCH: ${{ inputs.os_patch_level }}
+          ROOT_VARIANT: ${{ needs.resolve-sources.outputs.variant }}
+          ROOT_COMMIT: ${{ needs.resolve-sources.outputs.root_commit }}
+          SUSFS_COMMIT: ${{ needs.resolve-sources.outputs.susfs_commit }}
+          NOMOUNT_COMMIT: ${{ needs.resolve-sources.outputs.nomount_commit }}
+          FEATURES: ${{ needs.resolve-sources.outputs.feature_set }}
+          STOCK_TS: ${{ inputs.custom_build_timestamp }}
+          STOCK_RELEASE: ${{ inputs.stock_release_string }}
+        run: |
+          set -euo pipefail
+          mkdir -p guide
+          cat <<EOF > guide/k100pm-post-install.md
+          # K100 Pro Max 构建摘要与 BRENE 伪装清单
+
+          - 内核家族: \`${KVER}\`
+          - 补丁级别: \`${PATCH}\`
+          - 构建模式: \`latest\` / 可切换 \`verified\`（本仓已合入 PR #371 小米 HyperOS 4 EROFS LZ4 +65 边界修复与 Issue #366 \`kallsyms.c\` 修复）
+          - 功能组合: \`${FEATURES}\` (无 KPM / 无 DroidSpaces / 无 USB Arsenal / 无 NTSync / 无 Performance)
+          - Root 分支: \`${ROOT_VARIANT}\` (\`${ROOT_COMMIT}\`)
+          - SUSFS Commit: \`${SUSFS_COMMIT}\`
+          - NoMount Commit: \`${NOMOUNT_COMMIT}\`
+          - 原厂编译时间戳: \`${STOCK_TS}\`
+          - 建议 BRENE \`uname\` 伪装 release: \`${STOCK_RELEASE}\`
+          - 建议 BRENE \`uname\` 伪装 version: \`#1 SMP PREEMPT ${STOCK_TS}\`
+
+          ## 刷入前检查
+          1. 备份当前原厂 \`boot.img\` 与 \`init_boot.img\`。
+          2. 若当前为 KernelSU LKM 模式，先将 \`init_boot.img\` 恢复为原厂镜像，避免与 GKI 内置模式冲突。
+          3. 下载本次运行的 \`*-AnyKernel3\`、\`*-BuildInfo\`、\`NoMount-Metamodule-*\` 及配套管理器 APK，先在本地运行 \`python scripts/verify_artifacts.py\` 质检。
+
+          ## 刷入后必做
+          1. 更新/安装本次产物中的 \`${ROOT_VARIANT}\` 管理器 APK（版本必须与内核一致）。
+          2. 在管理器内刷入本次产物中的 \`NoMount-Metamodule-*\` ZIP（需先将目录打包成根目录含 \`module.prop\` 的 zip）。
+          3. 仅安装一个 SUSFS 管理模块（\`BRENE\` 最新版；不要同时安装 \`sidex15/susfs4ksu-module\` 或 \`ReSuSFS\`）。
+          4. 在 \`BRENE\` 中填入上述原厂 \`uname\` 伪装值，重启并用小号先行测试。
+          EOF
+          cat guide/k100pm-post-install.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload post-install guide
+        uses: actions/upload-artifact@v7
+        with:
+          name: K100PM-PostInstall-Guide
+          path: guide/k100pm-post-install.md
+          if-no-files-found: error

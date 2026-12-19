@@ -81,6 +81,11 @@ on:
         required: false
         type: string
         default: ""
+      custom_build_timestamp:
+        description: "Optional exact stock build timestamp passed to set-build-timestamp-from-kernel-commit"
+        required: false
+        type: string
+        default: ""
 
 jobs:
   build-gki:
@@ -180,6 +185,7 @@ jobs:
         uses: ./.github/actions/set-build-timestamp-from-kernel-commit
         with:
           os_patch_level: ${{ inputs.os_patch_level }}
+          custom_timestamp: ${{ inputs.custom_build_timestamp }}
       - name: Extract Sublevel and Set File Name
         id: extract
         uses: ./.github/actions/extract-sublevel-file-name

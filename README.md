@@ -1,3 +1,5 @@
+> **简体中文 / K100 Pro Max 正式项目文档**：请参阅 [README.zh-CN.md](README.zh-CN.md)（含原厂基线、PR #371 修复、一键构建与 OTA 更新 4 步 SOP）。
+
 <div align="center">
 
 # Wild Kernels for Android devices running GKI 2.0 (5.10+)

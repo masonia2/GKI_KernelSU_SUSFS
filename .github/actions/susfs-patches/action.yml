@@ -236,6 +236,30 @@ runs:
           python3 "${{ github.workspace }}/.github/scripts/susfs_618_prototypes.py" "$PWD"
         fi
 
+        # Fix undeclared loop variable 'p' in scripts/kallsyms.c (WildKernels #366,
+        # ported from zzh20188/GKI_KernelSU_SUSFS@6b2edd0) on 6.6/6.12 with newer SUSFS.
+        if [[ "${{ inputs.version }}" == "android15-6.6" || "${{ inputs.version }}" == "android16-6.12" ]] && [ -f scripts/kallsyms.c ]; then
+          python3 - <<'PY'
+        from pathlib import Path
+        path = Path("scripts/kallsyms.c")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        old = "\t\tfor (p = ksu_susfs_prefixes; *p; p++)"
+        new = "\t\tfor (const char * const *p = ksu_susfs_prefixes; *p; p++)"
+        if old in text:
+            # Only patch if is_ignored_symbol() does not declare 'p' before this loop
+            idx = text.find(old)
+            fn_start = text.rfind("static bool is_ignored_symbol", 0, idx)
+            snippet = text[fn_start:idx] if fn_start != -1 else text[max(0, idx - 600):idx]
+            if "const char * const *p" not in snippet and "const char **p" not in snippet and "char *p" not in snippet:
+                path.write_text(text.replace(old, new, 1), encoding="utf-8")
+                print("[+] Fixed undeclared 'p' in scripts/kallsyms.c (issue #366)")
+            else:
+                print("[*] scripts/kallsyms.c already declares 'p'")
+        else:
+            print("[*] scripts/kallsyms.c needs no kallsyms loop fix")
+        PY
+        fi
+
         # The 5.10/5.15/6.1 SUSFS patches widen show_fdinfo() to a 3-argument
         # callback but leave fanotify_fdinfo() at two, which only compiles while
         # CONFIG_FANOTIFY=n. With fanotify on (PR #349) it is a hard error:

@@ -86,6 +86,11 @@ on:
         required: false
         type: string
         default: "4k"
+      custom_build_timestamp:
+        description: "Optional exact stock build timestamp passed to build.yml"
+        required: false
+        type: string
+        default: ""
 
 jobs:
   generate-matrix:
@@ -342,5 +347,6 @@ jobs:
       keep_kmi: ${{ inputs.keep_kmi }}
       allow_version_mismatch: ${{ inputs.allow_version_mismatch }}
       page_size: ${{ inputs.page_size }}
+      custom_build_timestamp: ${{ inputs.custom_build_timestamp }}
       stock_config_artifact: stock-configs-${{ needs.generate-matrix.outputs.version_slug }}
     secrets: inherit
