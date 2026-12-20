@@ -69,10 +69,10 @@ Extracted from the clean stock `boot.img` ([profiles/k100pm-6.12.69.json](profil
 See [companion/k100pm-opt-companion/README.md](companion/k100pm-opt-companion/README.md) (Chinese). Ships with all runtime optimizations enabled by default, zero kernel ABI risk, and a single-file offline WebUI (KernelSU v0.8.0+):
 
 - **Networking**: `bbr`, `tcp_slow_start_after_idle=0`, `tcp_notsent_lowat=131072`, and `fq` root qdisc on `wlan0` / `rmnet_data*` (60s lightweight check).
-- **VM & ZRAM**: `watermark_boost_factor=0`, `vfs_cache_pressure=50`, `page-cluster=0`, `MGLRU min_ttl_ms=0`; probes `zram0` multi-comp nodes to register `zstd` for idle-page recompression, skipping automatically if system `mmd` owns zram.
+- **VM**: `watermark_boost_factor=0`, `vfs_cache_pressure=50`, `page-cluster=0`, `MGLRU min_ttl_ms=0`; set `ENABLE_VM=0` when using Scene Addon 2 alongside it.
 - **I/O & power**: Switches `sd*` block devices to `adios` (ignoring `loop`/`zram`/`ram`), enables `workqueue/power_efficient`, and sets `sync_on_suspend=0`.
 
-> *Note: Idle-page recompression uses `echo all > idle` → 60s grace → `type=idle` (per `android16-6.12` source, this does not depend on `CONFIG_ZRAM_TRACK_ENTRY_ACTIME`). **On-device finding on K100 Pro Max (`M098FE` / `songyuan`, HyperOS 4)**: the phone loads `/vendor_dlkm/lib/modules/zram.ko` (Qualcomm `QPaCE` / `DREEM` build depending on `qpace_drv`), which omits `recomp_algorithm` / `recompress` sysfs nodes, so the companion automatically skips the zram section and preserves stock hardware-accelerated compression. When using Scene Addon 2 alongside it, set `ENABLE_VM=0` and `ENABLE_ZRAM_RECOMP=0`.*
+> *Note: On-device testing on K100 Pro Max (`M098FE` / `songyuan`, HyperOS 4) confirmed the phone loads `/vendor_dlkm/lib/modules/zram.ko` (Qualcomm `QPaCE` / `DREEM` build depending on `qpace_drv`), which omits `recomp_algorithm` / `recompress` sysfs nodes. ZRAM secondary recompression has been removed from the companion module to keep stock hardware-accelerated compression; `customize.sh` preserves valid keys in `config.conf` across upgrades.*
 
 ### Quality Gates
 

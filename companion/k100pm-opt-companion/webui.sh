@@ -25,9 +25,7 @@ K100PM_LIB_ONLY=1
 CONFIG=$MODDIR/config.conf
 
 # 允许通过 WebUI 修改的配置键（与 config.conf 一一对应）
-WEBUI_KEYS="ENABLE_NET QDISC_WATCH_SEC ENABLE_VM MGLRU_MIN_TTL_MS ENABLE_ZRAM_RECOMP \
-ZRAM_MMD_CHECK ZRAM_MAIN_ALGO ZRAM_RECOMP_ALGO ZRAM_RECOMP_TYPE ZRAM_IDLE_ALL_MARK \
-ZRAM_RECOMP_DELAY_SEC ZRAM_RECOMP_IDLE_SEC ZRAM_RECOMP_INTERVAL_SEC ENABLE_ADIOS \
+WEBUI_KEYS="ENABLE_NET QDISC_WATCH_SEC ENABLE_VM MGLRU_MIN_TTL_MS ENABLE_ADIOS \
 WQ_POWER_EFFICIENT SYNC_ON_SUSPEND"
 
 # 出厂默认值（与 config.conf 保持一致；WebUI 的"恢复默认"以此为准）
@@ -35,15 +33,6 @@ WEBUI_DEFAULTS="ENABLE_NET=1
 QDISC_WATCH_SEC=60
 ENABLE_VM=1
 MGLRU_MIN_TTL_MS=0
-ENABLE_ZRAM_RECOMP=1
-ZRAM_MMD_CHECK=1
-ZRAM_MAIN_ALGO=
-ZRAM_RECOMP_ALGO=zstd
-ZRAM_RECOMP_TYPE=idle
-ZRAM_IDLE_ALL_MARK=1
-ZRAM_RECOMP_DELAY_SEC=300
-ZRAM_RECOMP_IDLE_SEC=60
-ZRAM_RECOMP_INTERVAL_SEC=0
 ENABLE_ADIOS=1
 WQ_POWER_EFFICIENT=1
 SYNC_ON_SUSPEND=0"
@@ -63,17 +52,11 @@ die() {
 #   bool | int:<最小>:<最大>:<步长> | enum:<选项,选项,...>
 key_type() {
     case $1 in
-        ENABLE_NET|ENABLE_VM|ENABLE_ZRAM_RECOMP|ZRAM_MMD_CHECK|ZRAM_IDLE_ALL_MARK|ENABLE_ADIOS|WQ_POWER_EFFICIENT|SYNC_ON_SUSPEND)
+        ENABLE_NET|ENABLE_VM|ENABLE_ADIOS|WQ_POWER_EFFICIENT|SYNC_ON_SUSPEND)
             printf 'bool\n'
             ;;
         QDISC_WATCH_SEC) printf 'int:0:86400:5\n' ;;
         MGLRU_MIN_TTL_MS) printf 'int:0:3600000:100\n' ;;
-        ZRAM_RECOMP_DELAY_SEC) printf 'int:10:86400:10\n' ;;
-        ZRAM_RECOMP_IDLE_SEC) printf 'int:60:3600:5\n' ;;
-        ZRAM_RECOMP_INTERVAL_SEC) printf 'int:0:604800:60\n' ;;
-        ZRAM_RECOMP_ALGO) printf 'enum:lzo-rle,lz4,zstd\n' ;;
-        ZRAM_RECOMP_TYPE) printf 'enum:idle,huge,huge_idle\n' ;;
-        ZRAM_MAIN_ALGO) printf 'enum:none,lzo-rle,lz4,zstd\n' ;;
         *) return 1 ;;
     esac
 }
@@ -81,8 +64,8 @@ key_type() {
 # key_reboot <键>：改动是否要重启才完全生效（成功 = 需要）
 key_reboot() {
     case $1 in
-        ENABLE_NET|ENABLE_VM|MGLRU_MIN_TTL_MS|ENABLE_ADIOS|WQ_POWER_EFFICIENT|SYNC_ON_SUSPEND) return 1 ;;
-        *) return 0 ;;
+        QDISC_WATCH_SEC) return 0 ;;
+        *) return 1 ;;
     esac
 }
 
@@ -92,9 +75,7 @@ key_note() {
         ENABLE_ADIOS) printf '开启立即生效；关闭后需重启才回到内核默认调度器' ;;
         QDISC_WATCH_SEC) printf 'fq 本身立即生效；巡检间隔在重启后按新值启动' ;;
         WQ_POWER_EFFICIENT) printf '只对写入之后才创建的内核工作队列生效' ;;
-        ZRAM_IDLE_ALL_MARK) printf '固定用 all 标记闲置页，依据 android16-6.12 源码不依赖 ACTIME，尚待真机确认' ;;
-        ZRAM_RECOMP_TYPE) printf 'huge 不依赖闲置页，收益有限，仅作备选' ;;
-        ZRAM_MAIN_ALGO) printf 'none 表示保持系统现状；改主算法只在 zram0 尚未初始化时才能写入' ;;
+        ENABLE_VM) printf '若同时使用 Scene 附加模块 2，建议关闭此项交由 Scene 管理' ;;
     esac
 }
 
@@ -127,32 +108,12 @@ bracketed() {
 }
 
 # ------------------------------ 运行状态判定 --------------------------------
-zram_nodes_present() {
-    has_node /sys/block/zram0/recomp_algorithm && has_node /sys/block/zram0/recompress
-}
-
-# zram_recomp_ready：闲置页二段重压缩在当前内核与配置下是否真的会执行
-zram_recomp_ready() {
-    { zram_section_ok && zram_triggerable; } >&2
-}
-
-# zram_recomp_note：用一句话如实说明当前状态
-zram_recomp_note() {
-    if ! is_on "$ENABLE_ZRAM_RECOMP"; then
-        printf 'zram 段已关闭'
-    elif ! zram_nodes_present; then
-        printf '内核没有提供 zram 重压缩节点，已跳过'
-    elif zram_mmd_active >&2; then
-        printf '系统 mmd 托管 zram，本模块不介入'
-    elif zram_triggerable >&2; then
-        if zram_idle_age_tracking >&2; then
-            printf '闲置页重压缩可用（内核已启用 CONFIG_ZRAM_TRACK_ENTRY_ACTIME）'
-        else
-            printf '闲置页重压缩可用：用 all 标记闲置页，依据 android16-6.12 源码不依赖 ACTIME，尚待真机确认'
-        fi
-    else
-        printf '本内核未启用闲置页跟踪（CONFIG_ZRAM_TRACK_ENTRY_ACTIME）且 ZRAM_IDLE_ALL_MARK=0：闲置页重压缩不可用'
-    fi
+# root_qdisc_kind <tc qdisc show 输出>：解析 root 行的队列类型；兼容 Android tc（不支持 show ... root）。
+root_qdisc_kind() {
+    _rq_line=$(printf '%s\n' "$1" | grep -E '^qdisc +[^ ]+ +[^ ]+ +root( |$)' | head -n 1)
+    [ -n "$_rq_line" ] || return 1
+    set -- $_rq_line
+    printf '%s' "${2:-unknown}"
 }
 
 module_json() {
@@ -193,44 +154,24 @@ status_json() {
         json_str "$_st_cur"
     done
 
-    printf '}, "zram": {"nodes": '
-    if zram_nodes_present; then printf 'true'; else printf 'false'; fi
-    printf ', "initialized": '
-    if zram_is_initialized; then printf 'true'; else printf 'false'; fi
-    printf ', "primary": '
+    printf '}, "zram_primary": '
     if read_node /sys/block/zram0/comp_algorithm; then
         json_str "$(bracketed "$_rn_val")"
     else
         printf 'null'
     fi
-    printf ', "secondary": '
-    if read_node /sys/block/zram0/recomp_algorithm; then
-        json_str "$(bracketed "$_rn_val")"
-    else
-        printf 'null'
-    fi
-
-    printf '}, "mmd": '
-    json_bool zram_mmd_active
-    printf ', "zram_idle_age_tracking": '
-    json_bool zram_idle_age_tracking
-    printf ', "zram_recomp_available": '
-    json_bool zram_recomp_ready
-    printf ', "zram_recomp_note": '
-    json_str "$(zram_recomp_note)"
 
     printf ', "fq": {'
     net_target_ifaces
     _st_first=1
     for _st_if in $net_targets; do
-        _st_out=$(tc qdisc show dev "$_st_if" root 2>/dev/null) || continue
-        [ -n "$_st_out" ] || continue
-        set -- $_st_out
+        _st_out=$(tc qdisc show dev "$_st_if" 2>/dev/null) || continue
+        _st_kind=$(root_qdisc_kind "$_st_out") || continue
         [ $_st_first = 1 ] || printf ','
         _st_first=0
         json_str "$_st_if"
         printf ': '
-        json_str "${2:-unknown}"
+        json_str "$_st_kind"
     done
 
     printf '}, "workqueue_power_efficient": '
@@ -365,9 +306,6 @@ cmd_set() {
             esac
             ;;
     esac
-
-    # none 表示"留空"（目前只有 ZRAM_MAIN_ALGO 用到）
-    [ "$_ws_value" = none ] && _ws_value=
 
     [ -r "$CONFIG" ] || die "读不到 config.conf"
     _ws_tmp=$CONFIG.tmp.$$

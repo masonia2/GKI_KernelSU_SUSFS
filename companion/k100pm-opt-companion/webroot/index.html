@@ -152,10 +152,9 @@
     <h2>运行状态</h2>
     <div class="kv"><span>内核版本</span><b id="st-kernel">–</b></div>
     <div class="kv"><span>TCP 拥塞算法</span><b id="st-tcp">–</b></div>
+    <div class="kv"><span>队列调度（qdisc）</span><b id="st-fq">–</b></div>
     <div class="kv"><span>I/O 调度器</span><b id="st-io">–</b></div>
-    <div class="kv"><span>zram 算法</span><b id="st-zram">–</b></div>
-    <div class="kv"><span>mmd 托管</span><b id="st-mmd">–</b></div>
-    <div class="kv"><span>闲置页重压缩</span><b id="st-recomp">–</b></div>
+    <div class="kv"><span>zram 主算法（只读）</span><b id="st-zram">–</b></div>
   </section>
 
   <section class="card">
@@ -167,29 +166,11 @@
   </section>
 
   <section class="card">
-    <h2>内存与 ZRAM</h2>
-    <div class="row"><div class="txt"><div class="t">内存调优</div><div class="d">vm.watermark_boost_factor、vfs_cache_pressure、page-cluster</div></div>
+    <h2>内存</h2>
+    <div class="row"><div class="txt"><div class="t">内存调优</div><div class="d">vm.watermark_boost_factor、vfs_cache_pressure、page-cluster（用 Scene 附加模块 2 时建议关闭）</div>
       <input type="checkbox" class="switch" data-key="ENABLE_VM"></div>
     <div class="row"><div class="txt"><div class="t">MGLRU 最小存活时间</div><div class="d">0 = 不提前杀后台；越大后台越容易被回收</div></div>
       <div class="ctl"><input type="range" class="slider" data-key="MGLRU_MIN_TTL_MS" min="0" max="3600000" step="100"><span class="val" id="v-MGLRU_MIN_TTL_MS"></span></div></div>
-    <div class="row"><div class="txt"><div class="t">zram 二段重压缩</div><div class="d">用辅助算法再压一遍，换更多可用 swap</div></div>
-      <input type="checkbox" class="switch" data-key="ENABLE_ZRAM_RECOMP"></div>
-    <div class="row"><div class="txt"><div class="t">辅助算法</div><div class="d">写入 recomp_algorithm</div></div>
-      <button type="button" class="picker" data-key="ZRAM_RECOMP_ALGO">–</button></div>
-    <div class="row"><div class="txt"><div class="t">重压缩的页类型</div><div class="d">huge 不依赖闲置页，收益有限，仅作备选</div></div>
-      <button type="button" class="picker" data-key="ZRAM_RECOMP_TYPE">–</button></div>
-    <div class="row"><div class="txt"><div class="t">用 all 标记闲置页</div><div class="d">依据 android16-6.12 源码不依赖 ACTIME，尚待真机确认</div></div>
-      <input type="checkbox" class="switch" data-key="ZRAM_IDLE_ALL_MARK"></div>
-    <div class="row"><div class="txt"><div class="t">首次执行延时</div><div class="d">开机后多少秒做第一次</div></div>
-      <div class="ctl"><input type="range" class="slider" data-key="ZRAM_RECOMP_DELAY_SEC" min="10" max="86400" step="10"><span class="val" id="v-ZRAM_RECOMP_DELAY_SEC"></span></div></div>
-    <div class="row"><div class="txt"><div class="t">闲置宽限期</div><div class="d">越短压得越多：更省内存，CPU 突发更大</div></div>
-      <div class="ctl"><input type="range" class="slider" data-key="ZRAM_RECOMP_IDLE_SEC" min="60" max="3600" step="5"><span class="val" id="v-ZRAM_RECOMP_IDLE_SEC"></span></div></div>
-    <div class="row"><div class="txt"><div class="t">重复间隔</div><div class="d">0 = 只跑一次</div></div>
-      <div class="ctl"><input type="range" class="slider" data-key="ZRAM_RECOMP_INTERVAL_SEC" min="0" max="604800" step="60"><span class="val" id="v-ZRAM_RECOMP_INTERVAL_SEC"></span></div></div>
-    <div class="row"><div class="txt"><div class="t">检测 mmd 托管</div><div class="d">检测到系统 mmd 托管 zram 时整段跳过</div></div>
-      <input type="checkbox" class="switch" data-key="ZRAM_MMD_CHECK"></div>
-    <div class="row"><div class="txt"><div class="t">zram 主算法</div><div class="d">仅在 zram0 尚未初始化时才能写入</div></div>
-      <button type="button" class="picker" data-key="ZRAM_MAIN_ALGO">–</button></div>
   </section>
 
   <section class="card">
@@ -232,9 +213,8 @@
   // 管理器底层不转义参数：页面只放行这个字符集；桥接脚本路径单独校验
   var SAFE = /^[A-Za-z0-9_.\-]+$/;
   var BRIDGE_PATH = /^\/data\/adb\/modules\/[A-Za-z0-9._-]+\/webui\.sh$/;
-  var UNIT = { QDISC_WATCH_SEC: ' 秒', ZRAM_RECOMP_DELAY_SEC: ' 秒', ZRAM_RECOMP_IDLE_SEC: ' 秒',
-               ZRAM_RECOMP_INTERVAL_SEC: ' 秒', MGLRU_MIN_TTL_MS: ' 毫秒' };
-  var LABEL = { idle: '闲置页', huge: '仅大页', huge_idle: '闲置且偏大', none: '跟随系统' };
+  var UNIT = { QDISC_WATCH_SEC: ' 秒', MGLRU_MIN_TTL_MS: ' 毫秒' };
+  var LABEL = {};
   var counter = 0;
   var state = { data: null, bridge: null, controls: {}, dirty: false, busy: false };
 
@@ -379,12 +359,9 @@
   function renderStatus(status) {
     $('st-kernel').textContent = status.kernel || '未知';
     $('st-tcp').textContent = status.tcp_congestion_control || '未知';
+    $('st-fq').textContent = joinMap(status.fq);
     $('st-io').textContent = joinMap(status.io_scheduler);
-    $('st-zram').textContent = status.zram.primary
-      ? ('主 ' + status.zram.primary + (status.zram.secondary ? ' · 辅 ' + status.zram.secondary : ''))
-      : '节点不可用';
-    $('st-mmd').textContent = status.mmd ? '已托管（本模块不介入）' : '未托管';
-    $('st-recomp').textContent = status.zram_recomp_note;
+    $('st-zram').textContent = status.zram_primary || '未知';
   }
 
   // ---------- 读取 / 保存 / 恢复默认 ----------
@@ -458,7 +435,7 @@
     collect();
     if (!ksu) {
       $('subtitle').textContent = '当前环境不是 KernelSU 管理器';
-      $('st-recomp').textContent = '请手动修改 config.conf';
+      $('st-kernel').textContent = '请手动修改 config.conf';
       return;
     }
     state.bridge = findBridge();
@@ -478,7 +455,7 @@
     window.onbeforeunload = function () { if (state.dirty) { return true; } };
     load().catch(function (error) {
       $('subtitle').textContent = '读取失败';
-      $('st-recomp').textContent = error.message;
+      $('st-kernel').textContent = error.message;
     });
   }
 

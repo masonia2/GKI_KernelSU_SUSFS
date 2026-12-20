@@ -25,6 +25,7 @@ FIXED_TIME="2000-01-01 00:00:00 +0000"
 RELEASE_FILES=(
     module.prop
     config.conf
+    customize.sh
     post-fs-data.sh
     service.sh
     uninstall.sh

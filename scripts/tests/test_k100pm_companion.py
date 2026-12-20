@@ -41,6 +41,7 @@ RUNTIME_SHELLS = [shell for shell in (SH, DASH) if shell]
 RELEASE_FILES = (
     "module.prop",
     "config.conf",
+    "customize.sh",
     "post-fs-data.sh",
     "service.sh",
     "uninstall.sh",
@@ -48,14 +49,13 @@ RELEASE_FILES = (
     "webroot/index.html",
     "README.md",
 )
-RELEASE_SH = ("post-fs-data.sh", "service.sh", "uninstall.sh", "webui.sh")
+RELEASE_SH = ("customize.sh", "post-fs-data.sh", "service.sh", "uninstall.sh", "webui.sh")
 PAGE = MODULE_DIR / "webroot" / "index.html"
 
 # 方案第四节规定的默认值（独立于实现的"已知正确值"）
 SPEC_DEFAULTS = {
     "ENABLE_NET": "1",
     "ENABLE_VM": "1",
-    "ENABLE_ZRAM_RECOMP": "1",
     "MGLRU_MIN_TTL_MS": "0",
     "QDISC_WATCH_SEC": "60",
     "ENABLE_ADIOS": "1",
@@ -203,17 +203,7 @@ N_LRU_MIN_TTL = "/sys/kernel/mm/lru_gen/min_ttl_ms"
 N_WQ_POWER = "/sys/module/workqueue/parameters/power_efficient"
 N_SYNC = "/sys/power/sync_on_suspend"
 N_ZRAM_COMP_ALGO = "/sys/block/zram0/comp_algorithm"
-N_ZRAM_RECOMP_ALGO = "/sys/block/zram0/recomp_algorithm"
-N_ZRAM_RECOMPRESS = "/sys/block/zram0/recompress"
-N_ZRAM_IDLE = "/sys/block/zram0/idle"
-N_ZRAM_INITSTATE = "/sys/block/zram0/initstate"
 N_RUNID = "/dev/.k100pm_opt_companion_runid"
-N_CONFIG_GZ = "/proc/config.gz"
-ACTIME_ON = gzip.compress(
-    b"# Linux/arm64 6.12.69 Kernel Configuration\nCONFIG_ZRAM=m\n"
-    b"CONFIG_ZRAM_TRACK_ENTRY_ACTIME=y\n",
-    mtime=0,
-)
 
 # PATH 前置的桩：只做最小行为，并把每次调用记到 K100PM_TEST_STUB_LOG
 STUB_TC = r"""#!/bin/sh
@@ -573,128 +563,6 @@ class PostFsDataVmPowerTest(SandboxTestCase):
         self.assertNotIn("已写入", second.stdout, "值已正确时不应重复写")
 
 
-class PostFsDataZramTest(SandboxTestCase):
-    """zram 段：登记二段重压缩算法，遇到不满足条件时安静跳过。"""
-
-    STOCK_COMP = "[lzo-rle] lz4 zstd"
-
-    def seed(self, recomp_algo="", initstate="0", comp_algo=STOCK_COMP):
-        self.sbx.node(N_ZRAM_COMP_ALGO, comp_algo)
-        self.sbx.node(N_ZRAM_RECOMP_ALGO, recomp_algo)
-        self.sbx.node(N_ZRAM_RECOMPRESS, "")
-        self.sbx.node(N_ZRAM_IDLE, "")
-        self.sbx.node(N_ZRAM_INITSTATE, initstate)
-
-    def assert_zram_untouched(self, comp_algo=STOCK_COMP):
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMP_ALGO), "")
-        self.assertEqual(self.sbx.value(N_ZRAM_COMP_ALGO), comp_algo)
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMPRESS), "")
-        self.assertEqual(self.sbx.value(N_ZRAM_IDLE), "")
-
-    def test_registers_secondary_algorithm_before_zram_is_initialized(self):
-        self.seed()
-        for shell in RUNTIME_SHELLS:
-            with self.subTest(shell=shell):
-                proc = self.assert_ok(self.sbx.run("post-fs-data.sh", shell))
-                self.assertEqual(self.sbx.value(N_ZRAM_RECOMP_ALGO), "algo=zstd")
-                self.assertEqual(self.sbx.value(N_ZRAM_COMP_ALGO), self.STOCK_COMP)
-                self.assertEqual(self.sbx.value(N_ZRAM_RECOMPRESS), "")
-                self.assertEqual(self.sbx.value(N_ZRAM_IDLE), "")
-                self.assertIn("zstd", proc.stdout)
-
-    def test_uses_configured_secondary_algorithm(self):
-        self.seed()
-        self.sbx.set_config(ZRAM_RECOMP_ALGO="lz4")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMP_ALGO), "algo=lz4")
-
-    def test_does_not_rewrite_when_already_configured(self):
-        self.seed(recomp_algo="#1: lzo-rle [zstd]")
-        proc = self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMP_ALGO), "#1: lzo-rle [zstd]")
-        self.assertNotIn("已写入", proc.stdout)
-
-    def test_skips_when_kernel_lacks_recompression_nodes(self):
-        self.sbx.node(N_ZRAM_COMP_ALGO, self.STOCK_COMP)
-        proc = self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_COMP_ALGO), self.STOCK_COMP)
-        self.assertIn("跳过", proc.stdout)
-
-    def test_skips_when_zstd_is_not_a_candidate(self):
-        self.seed(comp_algo="[lzo-rle] lz4")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assert_zram_untouched(comp_algo="[lzo-rle] lz4")
-
-    def test_skips_when_zram0_is_already_initialized(self):
-        self.seed(initstate="1")
-        proc = self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assert_zram_untouched()
-        self.assertIn("已初始化", proc.stdout)
-
-    def test_skips_whole_section_when_mmd_owns_zram(self):
-        signals = (
-            ("props", "mmd.zram.enabled=true"),
-            ("props", "init.svc.mmd=running"),
-            ("props", "init.svc.vendor.mmd=running"),
-            ("pidof", "mmd"),
-        )
-        for kind, signal in signals:
-            with self.subTest(signal=signal):
-                sbx = self.sbx
-                self.seed(initstate="0")
-                if kind == "props":
-                    name, value = signal.split("=", 1)
-                    sbx.set_prop(name, value)
-                    proc = sbx.run("post-fs-data.sh")
-                else:
-                    proc = sbx.run("post-fs-data.sh", K100PM_TEST_MMD_PID="4242")
-                self.assert_ok(proc)
-                self.assert_zram_untouched()
-                self.assertIn("mmd", proc.stdout)
-                sbx.node(N_ZRAM_RECOMP_ALGO, "")
-                sbx.props.unlink()
-                sbx.props.touch()
-        # set_config(ZRAM_MAIN_ALGO=...) 也不得在 mmd 托管时写主算法
-        self.sbx.set_config(ZRAM_MAIN_ALGO="lz4")
-        self.sbx.set_prop("mmd.zram.enabled", "true")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assert_zram_untouched()
-
-    def test_mmd_check_can_be_bypassed_explicitly(self):
-        self.seed()
-        self.sbx.set_prop("mmd.zram.enabled", "true")
-        self.sbx.set_config(ZRAM_MMD_CHECK="0")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMP_ALGO), "algo=zstd")
-
-    def test_main_algo_defaults_to_keeping_system_setting(self):
-        self.seed()
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_COMP_ALGO), self.STOCK_COMP)
-
-    def test_main_algo_follows_config(self):
-        self.seed()
-        self.sbx.set_config(ZRAM_MAIN_ALGO="lz4")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_COMP_ALGO), "lz4")
-
-    def test_main_algo_rejected_when_unknown_or_initialized(self):
-        self.seed()
-        self.sbx.set_config(ZRAM_MAIN_ALGO="bogus")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_COMP_ALGO), self.STOCK_COMP)
-        self.sbx.set_config(ZRAM_MAIN_ALGO="lz4")
-        self.sbx.node(N_ZRAM_INITSTATE, "1")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_COMP_ALGO), self.STOCK_COMP)
-
-    def test_enable_zram_recomp_zero_writes_nothing(self):
-        self.seed()
-        self.sbx.set_config(ENABLE_ZRAM_RECOMP="0")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assert_zram_untouched()
-
-
 def sched_node(disk):
     return f"/sys/block/{disk}/queue/scheduler"
 
@@ -812,13 +680,6 @@ class ServiceBackgroundTest(SandboxTestCase):
         self.addCleanup(self.sbx.stop_background)
         self.sbx.mkdir("/dev")
 
-    def seed_zram_ready(self, recomp_algo="#1: lzo-rle [zstd]"):
-        self.sbx.node(N_ZRAM_COMP_ALGO, "[lzo-rle] lz4 zstd")
-        self.sbx.node(N_ZRAM_RECOMP_ALGO, recomp_algo)
-        self.sbx.node(N_ZRAM_RECOMPRESS, "")
-        self.sbx.node(N_ZRAM_IDLE, "")
-        self.sbx.node(N_ZRAM_INITSTATE, "1")
-
     def start(self, **config):
         if config:
             self.sbx.set_config(**config)
@@ -828,63 +689,6 @@ class ServiceBackgroundTest(SandboxTestCase):
         self.start(QDISC_WATCH_SEC=0)
         self.proc.wait(timeout=30)
         self.assertTrue((self.sbx.value(N_RUNID) or "").strip(), "后台模式应留下本次启动标记")
-
-    def test_zram_recomp_marks_idle_waits_then_triggers(self):
-        self.seed_zram_ready()
-        self.start(ZRAM_RECOMP_DELAY_SEC=1, ZRAM_RECOMP_IDLE_SEC=1, QDISC_WATCH_SEC=0)
-        self.assertTrue(
-            self.sbx.wait_until(lambda: self.sbx.value(N_ZRAM_RECOMPRESS) == "type=idle")
-        )
-        self.assertEqual(self.sbx.value(N_ZRAM_IDLE), "all")
-        # 一次延时（配置为 1 秒）+ 一次闲置宽限（配置的 1 秒被抬到下限 60 秒）
-        self.assertEqual(self.sbx.count_calls("sleep 1"), 1)
-        self.assertGreaterEqual(self.sbx.count_calls("sleep 60"), 1)
-        out = self.sbx.output()
-        self.assertLess(out.index("zram0/idle = all"), out.index("zram0/recompress = type=idle"))
-
-    def test_zram_recomp_runs_only_once_by_default(self):
-        self.seed_zram_ready()
-        self.start(ZRAM_RECOMP_DELAY_SEC=1, ZRAM_RECOMP_IDLE_SEC=1, QDISC_WATCH_SEC=0)
-        self.assertTrue(
-            self.sbx.wait_until(lambda: self.sbx.value(N_ZRAM_RECOMPRESS) == "type=idle")
-        )
-        self.assertTrue(self.sbx.wait_quiet(), "默认只跑一次，之后应安静下来")
-        self.assertEqual(self.sbx.count_calls("sleep"), 2)
-
-    def test_zram_recomp_repeats_with_interval(self):
-        self.seed_zram_ready()
-        self.start(
-            ZRAM_RECOMP_DELAY_SEC=1,
-            ZRAM_RECOMP_IDLE_SEC=1,
-            ZRAM_RECOMP_INTERVAL_SEC=60,
-            QDISC_WATCH_SEC=0,
-        )
-        self.assertTrue(self.sbx.wait_until(lambda: self.sbx.count_calls("sleep 60") >= 2))
-
-    def test_zram_recomp_not_triggered_when_mmd_owns_zram(self):
-        self.seed_zram_ready()
-        self.sbx.set_prop("init.svc.mmd", "running")
-        self.start(ZRAM_RECOMP_DELAY_SEC=1, QDISC_WATCH_SEC=0)
-        self.proc.wait(timeout=30)
-        self.assertTrue(self.sbx.wait_quiet())
-        self.assertEqual(self.sbx.value(N_ZRAM_IDLE), "")
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMPRESS), "")
-        self.assertIn("mmd", self.sbx.output())
-
-    def test_zram_recomp_not_triggered_when_algorithm_is_not_registered(self):
-        self.seed_zram_ready(recomp_algo="")
-        self.start(ZRAM_RECOMP_DELAY_SEC=1, QDISC_WATCH_SEC=0)
-        self.proc.wait(timeout=30)
-        self.assertTrue(self.sbx.wait_quiet())
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMPRESS), "")
-
-    def test_huge_type_skips_idle_marking(self):
-        self.seed_zram_ready()
-        self.start(ZRAM_RECOMP_DELAY_SEC=1, ZRAM_RECOMP_TYPE="huge", QDISC_WATCH_SEC=0)
-        self.assertTrue(
-            self.sbx.wait_until(lambda: self.sbx.value(N_ZRAM_RECOMPRESS) == "type=huge")
-        )
-        self.assertEqual(self.sbx.value(N_ZRAM_IDLE), "")
 
     def test_watcher_reapplies_fq_when_system_resets_it(self):
         self.sbx.iface("wlan0")
@@ -1067,57 +871,43 @@ class BuildScriptTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
 
 
-class ZramIdlePolicyTest(SandboxTestCase):
-    """闲置页重压缩的标记方式：默认用 all 标记（不依赖 ACTIME），保守模式可关。"""
+class CustomizePreserveConfigTest(SandboxTestCase):
+    """customize.sh：覆盖升级时保留旧 config.conf 中仍有效的键，丢弃已弃用键与非法值。"""
 
-    def seed(self, initstate="0", recomp_algo=""):
-        self.sbx.node(N_ZRAM_COMP_ALGO, "[lzo-rle] lz4 zstd")
-        self.sbx.node(N_ZRAM_RECOMP_ALGO, recomp_algo)
-        self.sbx.node(N_ZRAM_RECOMPRESS, "")
-        self.sbx.node(N_ZRAM_IDLE, "")
-        self.sbx.node(N_ZRAM_INITSTATE, initstate)
+    def run_customize(self, old_dir):
+        return self.sbx.run(
+            "customize.sh",
+            MODPATH=sh_path(self.sbx.module),
+            K100PM_OLD_MODDIR=sh_path(old_dir),
+        )
 
-    def test_all_marking_is_used_by_default_even_without_actime(self):
-        self.seed()
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMP_ALGO), "algo=zstd")
+    def test_migrates_valid_keys_and_drops_deprecated_or_bad_values(self):
+        old_dir = self.sbx.tmp / "old_mod"
+        old_dir.mkdir()
+        (old_dir / "config.conf").write_bytes(
+            (
+                "ENABLE_VM=0\n"
+                "QDISC_WATCH_SEC=120\n"
+                "ENABLE_ZRAM_RECOMP=0\n"
+                "ZRAM_RECOMP_DELAY_SEC=10\n"
+                "ENABLE_NET=1;reboot\n"
+            ).encode("utf-8")
+        )
+        proc = self.assert_ok(self.run_customize(old_dir))
+        self.assertIn("已保留旧 config.conf", proc.stdout)
+        raw = (self.sbx.module / "config.conf").read_bytes()
+        self.assertNotIn(b"\r", raw)
+        cfg = parse_kv(raw.decode("utf-8"))
+        self.assertEqual(cfg["ENABLE_VM"], "0")
+        self.assertEqual(cfg["QDISC_WATCH_SEC"], "120")
+        self.assertEqual(cfg["ENABLE_NET"], "1", "非法值不得覆盖默认")
+        self.assertNotIn("ENABLE_ZRAM_RECOMP", cfg)
+        self.assertNotIn("ZRAM_RECOMP_DELAY_SEC", cfg)
 
-    def test_conservative_mode_skips_idle_recomp_without_actime(self):
-        self.seed()
-        self.sbx.set_config(ZRAM_IDLE_ALL_MARK="0")
-        proc = self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMP_ALGO), "")
-        self.assertIn("未启用闲置页跟踪", proc.stdout)
-
-    def test_conservative_mode_allows_idle_recomp_when_actime_is_enabled(self):
-        self.seed()
-        self.sbx.node_bytes(N_CONFIG_GZ, ACTIME_ON)
-        self.sbx.set_config(ZRAM_IDLE_ALL_MARK="0")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMP_ALGO), "algo=zstd")
-
-    def test_unreadable_kernel_config_counts_as_no_actime(self):
-        self.seed()
-        self.sbx.node_bytes(N_CONFIG_GZ, b"this is not gzip")
-        self.sbx.set_config(ZRAM_IDLE_ALL_MARK="0")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMP_ALGO), "")
-
-    def test_huge_type_does_not_need_idle_pages(self):
-        self.seed()
-        self.sbx.set_config(ZRAM_IDLE_ALL_MARK="0", ZRAM_RECOMP_TYPE="huge")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMP_ALGO), "algo=zstd")
-
-    def test_conservative_mode_never_writes_recompress_in_background(self):
-        self.seed(initstate="1", recomp_algo="#1: lzo-rle [zstd]")
-        self.sbx.set_config(ZRAM_IDLE_ALL_MARK="0")
-        self.sbx.mkdir("/dev")
-        self.addCleanup(self.sbx.stop_background)
-        proc = self.sbx.start("service.sh", K100PM_NO_BACKGROUND=None)
-        self.assertTrue(self.sbx.wait_quiet())
-        self.assertEqual(self.sbx.value(N_ZRAM_RECOMPRESS), "")
-        self.assertEqual(self.sbx.value(N_ZRAM_IDLE), "")
+    def test_fresh_install_without_old_config_keeps_defaults(self):
+        before = (self.sbx.module / "config.conf").read_bytes()
+        self.assert_ok(self.run_customize(self.sbx.tmp / "missing_old_mod"))
+        self.assertEqual((self.sbx.module / "config.conf").read_bytes(), before)
 
 
 class WebuiBridgeTest(SandboxTestCase):
@@ -1136,10 +926,7 @@ class WebuiBridgeTest(SandboxTestCase):
         self.sbx.node(sched_node("sda"), "none [adios] kyber")
         self.sbx.node(sched_node("sdb"), "none [mq-deadline] kyber adios")
         self.sbx.node(sched_node("zram0"), "none [mq-deadline]")
-        self.sbx.node(N_ZRAM_COMP_ALGO, "[lzo-rle] lz4 zstd")
-        self.sbx.node(N_ZRAM_RECOMP_ALGO, "#1: lzo-rle [zstd]")
-        self.sbx.node(N_ZRAM_RECOMPRESS, "")
-        self.sbx.node(N_ZRAM_INITSTATE, "1")
+        self.sbx.node(N_ZRAM_COMP_ALGO, "lzo lzo-rle lz4 [zstd]")
         self.sbx.iface("wlan0")
         self.sbx.set_qdisc("wlan0", "mq")
 
@@ -1148,7 +935,6 @@ class WebuiBridgeTest(SandboxTestCase):
 
     def test_get_returns_valid_json_with_config_defaults_schema_and_module(self):
         repo_config = parse_kv((MODULE_DIR / "config.conf").read_text(encoding="utf-8"))
-        data = self.get_json()
         for shell in RUNTIME_SHELLS:
             with self.subTest(shell=shell):
                 proc = self.assert_ok(self.sbx.run("webui.sh", shell, args=("get",)))
@@ -1169,34 +955,8 @@ class WebuiBridgeTest(SandboxTestCase):
         self.assertTrue(status["kernel"])
         self.assertEqual(status["tcp_congestion_control"], "bbr")
         self.assertEqual(status["io_scheduler"], {"sda": "adios", "sdb": "mq-deadline"})
-        self.assertEqual(
-            status["zram"],
-            {"nodes": True, "initialized": True, "primary": "lzo-rle", "secondary": "zstd"},
-        )
-        self.assertFalse(status["mmd"])
-        self.assertFalse(status["zram_idle_age_tracking"])
-        self.assertTrue(status["zram_recomp_available"])
-        self.assertIn("尚待真机确认", status["zram_recomp_note"])
+        self.assertEqual(status["zram_primary"], "zstd")
         self.assertEqual(status["fq"], {"wlan0": "mq"})
-
-    def test_get_reflects_mmd_and_conservative_mode(self):
-        self.seed_runtime()
-        self.sbx.set_prop("init.svc.mmd", "running")
-        status = self.get_json()["status"]
-        self.assertTrue(status["mmd"])
-        self.assertFalse(status["zram_recomp_available"])
-
-        self.sbx.props.unlink()
-        self.sbx.node_bytes(N_CONFIG_GZ, ACTIME_ON)
-        status = self.get_json()["status"]
-        self.assertTrue(status["zram_idle_age_tracking"])
-
-        self.sbx.root.joinpath("proc", "config.gz").unlink()
-        self.sbx.set_config(ZRAM_IDLE_ALL_MARK="0")
-        status = self.get_json()["status"]
-        self.assertFalse(status["zram_idle_age_tracking"])
-        self.assertFalse(status["zram_recomp_available"])
-        self.assertIn("闲置页重压缩不可用", status["zram_recomp_note"])
 
     def test_get_ignores_unknown_keys_but_keeps_them_in_the_file(self):
         path = self.sbx.module / "config.conf"
@@ -1225,10 +985,11 @@ class WebuiBridgeTest(SandboxTestCase):
             (("ENABLE_NET", "0"), "ENABLE_NET=0"),
             (("ENABLE_NET", "1"), "ENABLE_NET=1"),
             (("QDISC_WATCH_SEC", "0"), "QDISC_WATCH_SEC=0"),
-            (("ZRAM_RECOMP_IDLE_SEC", "60"), "ZRAM_RECOMP_IDLE_SEC=60"),
-            (("ZRAM_RECOMP_TYPE", "huge_idle"), "ZRAM_RECOMP_TYPE=huge_idle"),
-            (("ZRAM_MAIN_ALGO", "lz4"), "ZRAM_MAIN_ALGO=lz4"),
-            (("ZRAM_MAIN_ALGO", "none"), "ZRAM_MAIN_ALGO="),
+            (("ENABLE_VM", "0"), "ENABLE_VM=0"),
+            (("MGLRU_MIN_TTL_MS", "1000"), "MGLRU_MIN_TTL_MS=1000"),
+            (("ENABLE_ADIOS", "0"), "ENABLE_ADIOS=0"),
+            (("WQ_POWER_EFFICIENT", "0"), "WQ_POWER_EFFICIENT=0"),
+            (("SYNC_ON_SUSPEND", "1"), "SYNC_ON_SUSPEND=1"),
         )
         for (key, value), expected in cases:
             with self.subTest(key=key, value=value):
@@ -1247,10 +1008,7 @@ class WebuiBridgeTest(SandboxTestCase):
             ("QDISC_WATCH_SEC", "-1"),
             ("QDISC_WATCH_SEC", "999999"),
             ("QDISC_WATCH_SEC", "0x10"),
-            ("ZRAM_RECOMP_IDLE_SEC", "10"),
-            ("ZRAM_RECOMP_TYPE", "all"),
-            ("ZRAM_RECOMP_ALGO", "zstd;reboot"),
-            ("ZRAM_MAIN_ALGO", "zstd;reboot"),
+            ("ENABLE_ZRAM_RECOMP", "0"),
             ("MGLRU_MIN_TTL_MS", "1;reboot"),
             ("MGLRU_MIN_TTL_MS", "$(id)"),
             ("MGLRU_MIN_TTL_MS", "`id`"),
