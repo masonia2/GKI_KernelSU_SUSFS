@@ -25,14 +25,11 @@
 **Meridian**（子午线）基于 [WildKernels/GKI_KernelSU_SUSFS](https://github.com/WildKernels/GKI_KernelSU_SUSFS) 持续维护（保留 Fork 关系以同步上游安全与兼容性修复），目标不是堆砌噱头参数，而是做一条**可复现、可验证、可回退**的基准线：
 
 - **Meridian GKI（内核线）**：对齐原厂 `6.12.69-android16` KMI 与导出符号表，集成 `tiann/KernelSU`、`SUSFS`、`NoMount`、`BBG`、HyperOS 4 EROFS 解压边界修复（PR #371）与精选低风险内核补丁，严格保留 `KASAN_HW_TAGS`、`INIT_ON_ALLOC_DEFAULT_ON` 与 Play Integrity 负向门禁。
-- **Meridian Companion（伴侣模块）**：完全独立于内核镜像的可卸载用户态调优模块（包名沿用 `K100PM-Opt-Companion`，模块 ID `k100pm_opt_companion`），内置单文件离线 WebUI，覆盖网络、内存 / ZRAM、I/O 调度器与功耗开关；在 KernelSU 管理器中一键停用或卸载，重启即完全还原。
+- **Meridian Companion（附加模块）**：完全独立于内核镜像的可卸载用户态调优模块（包名沿用 `K100PM-Opt-Companion`，模块 ID `k100pm_opt_companion`），内置单文件离线 WebUI，覆盖网络、内存、I/O 调度器与功耗开关；升级自动保留配置，在 KernelSU 管理器中一键停用或卸载，重启即完全还原。
 
-### 双分支策略
+### 分支说明
 
-| 分支 | 定位 | 默认产物 |
-| :--- | :--- | :--- |
-| `main` | 纯净标准基线（仅含 K100PM 适配与兼容性修复） | `*-AnyKernel3`、`*-BuildInfo`、`NoMount-Metamodule-*`、管理器 APK、`K100PM-PostInstall-Guide` |
-| `feat/k100pm-optimizations` | **Meridian 优化版**（开启精选优化开关与伴侣模块，绝不修改内核 `uname` banner） | `*-opt-AnyKernel3.zip`（直刷包）、`*-opt-BuildInfo`、`NoMount-Metamodule-*`（内含 `.zip` + `.sha256`）、`K100PM-Opt-Companion`、管理器 APK、`K100PM-PostInstall-Guide` |
+已将精选低风险优化合入 `main` 主线统一维护（所有优化开关均可在 Actions 中逐项关闭；历史纯净基线保留于 tag `v1.0.0-6.12.69` / commit `283cafe1`）。默认产物包括 `*-opt-AnyKernel3.zip`（直刷包）、`*-opt-BuildInfo`、`NoMount-Metamodule-*`（已移除 `updateJson=`）、`K100PM-Opt-Companion`、管理器 APK 与 `K100PM-PostInstall-Guide`。
 
 ---
 
@@ -57,7 +54,7 @@
 
 - **Root 与隐藏**：默认内置官方 **`tiann/KernelSU`**（GKI 模式，自动匹配同 commit 管理器 APK）、`SUSFS`（用户态仅搭配 `BRENE`）、`NoMount`、`Baseband Guard`、Unicode 零宽修复。
 - **HyperOS 4 关键修复**：合入 **PR #371**（EROFS LZ4 解压边界 `+32 → +65`）与 **Issue #366**（`scripts/kallsyms.c` 编译修复），并精确透传原厂编译时间戳（保留单日双空格 `%e` 格式）。
-- **精选低风险优化（`feat/k100pm-optimizations` 默认开启，可逐项关闭）**：
+- **精选低风险优化（`main` 默认开启，可逐项关闭）**：
   - 功耗与调试精简：`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`、`CONFIG_SUSPEND_SKIP_SYNC=y`、关闭 PM 调试三件套（`PM_DEBUG` / `PM_ADVANCED_DEBUG` / `PM_SLEEP_DEBUG`）；刻意保留 `SCHEDSTATS` / `SCHED_DEBUG` / `SCHED_INFO`（关闭会改变结构体布局导致厂商模块 CRC 不匹配）。
   - 3 项精选补丁（见 [.github/patches/k100pm-opt/README.md](.github/patches/k100pm-opt/README.md)）：冻结超时 `20s → 1s`（`reduce_freeze_timeout.patch`，与 Sultan / WildKernels 上游一致，含 `return n;`）、`f2fs` 最小 fsync 块数 `8 → 20`、IRQ CPU 热插拔告警降噪。
   - **ADIOS 3.3.0** I/O 调度器（源自 `firelzrd/adios`，已剥离树外构建目标）：内置 `CONFIG_MQ_IOSCHED_ADIOS=y`，但保持 `# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set`，由伴侣模块按需切换。
@@ -76,7 +73,7 @@
 
 ### 工程化与门禁
 
-- **云端 CI 门禁（`feat/k100pm-optimizations` 已实测）**：
+- **云端 CI 门禁（已实测）**：
   - `abi-gate`：`10266 symbols compared against stock, 0 differ`
   - `scan-patch-rejects`：`0 reject`
   - 负向安全门禁：`FANOTIFY` / `DEVTMPFS` / `POSIX_MQUEUE` / `USER_NS` 全关
@@ -87,9 +84,9 @@
 ## 快速开始：触发云端构建
 
 1. Fork 本仓库，在 **Actions** 页面启用 Workflows，并在 **Settings → Actions → General → Workflow permissions** 勾选 **Read and write permissions**。
-2. 在 **Actions → K100 Pro Max Standard Pipeline → Run workflow** 中选择分支（推荐 `feat/k100pm-optimizations`）直接运行，或使用 CLI：
+2. 在 **Actions → K100 Pro Max Standard Pipeline → Run workflow** 中直接运行（默认 `main`），或使用 CLI：
    ```bash
-   gh workflow run k100pm-pipeline.yml -R <YOUR_USERNAME>/GKI_KernelSU_SUSFS --ref feat/k100pm-optimizations
+   gh workflow run k100pm-pipeline.yml -R <YOUR_USERNAME>/GKI_KernelSU_SUSFS --ref main
    ```
 3. 下载产物后先执行本地质检（全部 `PASS` 再刷入）：
    ```bash

@@ -25,14 +25,11 @@
 **Meridian** is a maintained fork of [WildKernels/GKI_KernelSU_SUSFS](https://github.com/WildKernels/GKI_KernelSU_SUSFS) (intentionally kept as a fork so upstream KSU/SUSFS/GKI fixes merge cleanly). Instead of stacking speculative tweaks, it focuses on a reproducible, auditable baseline:
 
 - **Meridian GKI (kernel pipeline)**: Strictly aligned to the stock `6.12.69-android16` KMI and symbol CRCs, integrating `tiann/KernelSU`, `SUSFS`, `NoMount`, `BBG`, the HyperOS 4 EROFS LZ4 margin fix (PR #371), and a small curated patch set — while keeping `KASAN_HW_TAGS`, `INIT_ON_ALLOC_DEFAULT_ON`, and Play Integrity negative guards intact.
-- **Meridian Companion (userspace module)**: A standalone, uninstallable runtime tuning module (packaged as `K100PM-Opt-Companion`, module ID `k100pm_opt_companion`) with a single-file offline WebUI covering networking, VM/ZRAM, I/O scheduler, and power toggles. Disable or remove it in KernelSU Manager and reboot to return completely to stock runtime state.
+- **Meridian Companion (userspace module)**: A standalone, uninstallable runtime tuning module (packaged as `K100PM-Opt-Companion`, module ID `k100pm_opt_companion`) with a single-file offline WebUI covering networking, VM, I/O scheduler, and power toggles. Upgrades preserve `config.conf`; disable or remove it in KernelSU Manager and reboot to return completely to stock runtime state.
 
-### Dual-Branch Layout
+### Branch Layout
 
-| Branch | Role | Default Artifacts |
-| :--- | :--- | :--- |
-| `main` | Clean standard baseline (K100PM alignment & compatibility fixes only) | `*-AnyKernel3`, `*-BuildInfo`, `NoMount-Metamodule-*`, manager APK, `K100PM-PostInstall-Guide` |
-| `feat/k100pm-optimizations` | **Meridian optimized edition** (curated opt-in switches + companion; never alters kernel `uname` banner) | `*-opt-AnyKernel3.zip` (flashable), `*-opt-BuildInfo`, `NoMount-Metamodule-*` (`.zip` + `.sha256`), `K100PM-Opt-Companion`, manager APK, `K100PM-PostInstall-Guide` |
+The curated low-risk optimizations are maintained directly on `main` (each switch remains toggleable in Actions; the historical clean baseline stays pinned at tag `v1.0.0-6.12.69` / commit `283cafe1`). Default artifacts include `*-opt-AnyKernel3.zip` (flashable), `*-opt-BuildInfo`, `NoMount-Metamodule-*` (`updateJson=` stripped), `K100PM-Opt-Companion`, manager APK, and `K100PM-PostInstall-Guide`.
 
 ---
 
@@ -57,7 +54,7 @@ Extracted from the clean stock `boot.img` ([profiles/k100pm-6.12.69.json](profil
 
 - **Root & hiding**: Official **`tiann/KernelSU`** (built-in GKI mode with matched manager APK), `SUSFS` (pair with `BRENE` only), `NoMount`, `Baseband Guard`, and Unicode zero-width fix.
 - **HyperOS 4 fixes**: **PR #371** (EROFS LZ4 decompression margin `+32 → +65`), **Issue #366** (`scripts/kallsyms.c` build fix), and exact stock build-timestamp forwarding (preserving single-digit `%e` double spacing).
-- **Curated optimizations (`feat/k100pm-optimizations`, all toggleable)**:
+- **Curated optimizations (`main`, all toggleable)**:
   - Power & debug trimming: `CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`, `CONFIG_SUSPEND_SKIP_SYNC=y`, and PM debug trio off (`PM_DEBUG` / `PM_ADVANCED_DEBUG` / `PM_SLEEP_DEBUG`). `SCHEDSTATS` / `SCHED_DEBUG` / `SCHED_INFO` stay enabled by default because disabling them alters struct layouts and breaks vendor module CRCs.
   - 3 vendored patches (details & hashes in [.github/patches/k100pm-opt/README.md](.github/patches/k100pm-opt/README.md)): `reduce_freeze_timeout.patch` (`20s → 1s`, byte-identical to WildKernels/Sultan including `return n;`), `f2fs` `DEF_MIN_FSYNC_BLOCKS` `8 → 20`, and IRQ CPU hotplug log reduction.
   - **ADIOS 3.3.0** (`firelzrd/adios`, out-of-tree `all:`/`clean:` targets stripped): built in as `CONFIG_MQ_IOSCHED_ADIOS=y` with `# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set`, switched at runtime by the companion module.
@@ -76,7 +73,7 @@ See [companion/k100pm-opt-companion/README.md](companion/k100pm-opt-companion/RE
 
 ### Quality Gates
 
-- **Cloud CI gates (verified on `feat/k100pm-optimizations`)**:
+- **Cloud CI gates (verified)**:
   - `abi-gate`: `10266 symbols compared against stock, 0 differ`
   - `scan-patch-rejects`: `0 reject`
   - Negative safety guards: `FANOTIFY`, `DEVTMPFS`, `POSIX_MQUEUE`, and `USER_NS` all off
@@ -87,9 +84,9 @@ See [companion/k100pm-opt-companion/README.md](companion/k100pm-opt-companion/RE
 ## Quick Start
 
 1. Fork this repository, enable Workflows in **Actions**, and grant **Read and write permissions** under **Settings → Actions → General → Workflow permissions**.
-2. Run **Actions → K100 Pro Max Standard Pipeline → Run workflow** on `feat/k100pm-optimizations`, or via CLI:
+2. Run **Actions → K100 Pro Max Standard Pipeline → Run workflow** on `main`, or via CLI:
    ```bash
-   gh workflow run k100pm-pipeline.yml -R <YOUR_USERNAME>/GKI_KernelSU_SUSFS --ref feat/k100pm-optimizations
+   gh workflow run k100pm-pipeline.yml -R <YOUR_USERNAME>/GKI_KernelSU_SUSFS --ref main
    ```
 3. Verify artifacts locally before flashing:
    ```bash
