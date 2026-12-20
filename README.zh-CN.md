@@ -46,8 +46,8 @@
 2. **Issue #366 `scripts/kallsyms.c` 编译修复**：移植自 `zzh20188/GKI_KernelSU_SUSFS@6b2edd0`，修复 `android16-6.12` 在最新 SUSFS 下的 `undeclared identifier 'p'` 报错。
 3. **原厂编译时间戳精确透传**：最小侵入修改 `set-build-timestamp-from-kernel-commit`、`build.yml`、`prepare.yml`，保留 `%e` 单日双空格原厂格式。
 4. **原厂 `/proc/config.gz` 伪装**：通过 `config/stock_defconfig` 自动覆盖嵌入式 `IKCONFIG`。
-5. **精简入口工作流**：[.github/workflows/k100pm-pipeline.yml](.github/workflows/k100pm-pipeline.yml)，自动产出 `*-AnyKernel3`、`*-BuildInfo`、`NoMount-Metamodule-*`、配套官方 `KernelSU` 管理器 APK 与 `K100PM-PostInstall-Guide`。
-6. **本地产物正/负向门禁脚本**：[scripts/verify_artifacts.py](scripts/verify_artifacts.py) 与原厂镜像解析工具 [scripts/inspect_boot.py](scripts/inspect_boot.py)。
+5. **精简入口工作流**：[.github/workflows/k100pm-pipeline.yml](.github/workflows/k100pm-pipeline.yml)，自动产出直刷包 `*-AnyKernel3.zip`（含可选 `artifact_tag`，绝不改 `uname` banner）、`NoMount-Metamodule-*`（内含 `.zip` + `.sha256`）、`*-BuildInfo`、配套官方 `KernelSU` 管理器 APK、`K100PM-PostInstall-Guide`，以及（在 `feat/k100pm-optimizations` 分支）可卸载调优伴侣模块 `K100PM-Opt-Companion`（含 MIUIX 风格离线 WebUI）。
+6. **本地产物正/负向门禁脚本**：[scripts/verify_artifacts.py](scripts/verify_artifacts.py)（优化分支支持 `--opt`、`--expect-trim-debug`、`--check-companion-zip`）与原厂镜像解析工具 [scripts/inspect_boot.py](scripts/inspect_boot.py)。
 
 ---
 
