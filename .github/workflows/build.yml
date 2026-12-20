@@ -622,6 +622,7 @@ jobs:
         shell: bash
         env:
           FILE_NAME: ${{ steps.names.outputs.file_name }}
+          BRAND_NAME: ${{ inputs.brand_name }}
           ANYKERNEL3_DIR: ${{ github.workspace }}/AnyKernel3
           ZIP_DIR: ${{ runner.temp }}/anykernel3-zip
           BUILD_REPORTS: ${{ github.workspace }}/build-reports
@@ -629,6 +630,63 @@ jobs:
           set -euo pipefail
           test -f "$ANYKERNEL3_DIR/anykernel.sh" || { echo "ERROR: $ANYKERNEL3_DIR/anykernel.sh is missing" >&2; exit 1; }
           test -s "$ANYKERNEL3_DIR/Image" || { echo "ERROR: $ANYKERNEL3_DIR/Image is missing or empty" >&2; exit 1; }
+          # Customize AnyKernel3 flasher branding when a custom brand_name (not empty/Wild) is set.
+          if [ -n "$BRAND_NAME" ] && [ "$BRAND_NAME" != "Wild" ]; then
+            case "$BRAND_NAME" in
+              *[!A-Za-z0-9._-]*)
+                echo "ERROR: invalid brand_name '$BRAND_NAME'" >&2
+                exit 1
+                ;;
+            esac
+            python3 - "$ANYKERNEL3_DIR" "$BRAND_NAME" <<'PY'
+          import pathlib, re, sys
+
+          ak3 = pathlib.Path(sys.argv[1])
+          brand = sys.argv[2]
+
+          banner_path = ak3 / "banner"
+          if brand == "Meridian":
+              banner = "\n".join([
+                  "",
+                  "  __  __           _     _ _             ",
+                  " |  \\/  | ___ _ __(_) __| (_) __ _ _ __  ",
+                  " | |\\/| |/ _ \\ '__| |/ _` | |/ _` | '_ \\ ",
+                  " | |  | |  __/ |  | | (_| | | (_| | | | |",
+                  " |_|  |_|\\___|_|  |_|\\__,_|_|\\__,_|_| |_|",
+                  "            Meridian GKI Kernel          ",
+                  "",
+              ])
+          else:
+              banner = f"\n  {brand} GKI Kernel\n"
+          banner_path.write_text(banner, encoding="utf-8", newline="\n")
+
+          sh_path = ak3 / "anykernel.sh"
+          text = sh_path.read_text(encoding="utf-8")
+          text = re.sub(
+              r"^kernel\.string=.*$",
+              f"kernel.string={brand} GKI Kernel (based on WildKernels)",
+              text,
+              count=1,
+              flags=re.M,
+          )
+          text = text.replace(
+              "-> Wild Kernels Supported: $ksu_supported",
+              f"-> {brand} Supported: $ksu_supported",
+          )
+          marker = 'ui_print "WildKernels Telegram Channel:"'
+          idx = text.find(marker)
+          if idx != -1:
+              footer = (
+                  f'ui_print "{brand} GKI Kernel"\n'
+                  'ui_print "https://github.com/masonia2/GKI_KernelSU_SUSFS"\n'
+                  'ui_print "Based on WildKernels/GKI_KernelSU_SUSFS."\n'
+                  'ui_print " "\n'
+              )
+              text = text[:idx] + footer
+          sh_path.write_text(text, encoding="utf-8", newline="\n")
+          PY
+            bash -n "$ANYKERNEL3_DIR/anykernel.sh"
+          fi
           rm -rf "$ZIP_DIR"
           mkdir -p "$ZIP_DIR" "$BUILD_REPORTS"
           ZIP_PATH="$ZIP_DIR/$FILE_NAME-AnyKernel3.zip"
