@@ -104,7 +104,8 @@ if [ "$use_zip" = 1 ]; then
     command -v zip >/dev/null 2>&1 || die "指定使用 zip，但系统里没有 zip 命令"
     find "$STAGE" -type f -exec touch -d "$FIXED_TIME" -- {} +
     # -X 不写入 uid/gid 等扩展字段；TZ=UTC 让 DOS 时间戳不随机器时区变化
-    (cd -- "$STAGE" && TZ=UTC zip -X -9 -q -- "$ZIP_PATH" "${RELEASE_FILES[@]}") ||
+    # Info-ZIP 的 zip 不允许在归档名前放 --，这里所有参数都不以 - 开头
+    (cd -- "$STAGE" && TZ=UTC zip -X -9 -q "$ZIP_PATH" "${RELEASE_FILES[@]}") ||
         die "zip 打包失败"
 else
     PY=$(find_python) || die "既没有 zip 命令，也找不到 python3，无法打包"
