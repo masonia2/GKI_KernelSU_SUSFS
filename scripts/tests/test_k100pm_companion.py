@@ -1079,6 +1079,30 @@ class WebuiPageTest(unittest.TestCase):
     def test_page_is_pure_lf(self):
         self.assertNotIn(b"\r", PAGE.read_bytes())
 
+    def test_html_tags_are_balanced(self):
+        from html.parser import HTMLParser
+
+        void = {"meta", "input", "br", "hr", "img", "link"}
+        stack = []
+        errors = []
+
+        class Checker(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                if tag not in void:
+                    stack.append((tag, self.getpos()[0]))
+
+            def handle_endtag(self, tag):
+                if tag in void:
+                    return
+                if not stack or stack[-1][0] != tag:
+                    errors.append(f"line {self.getpos()[0]}: unexpected </{tag}> (stack={stack[-3:]})")
+                    return
+                stack.pop()
+
+        Checker().feed(self.html)
+        self.assertEqual(errors, [], "\n".join(errors))
+        self.assertEqual(stack, [], f"unclosed tags: {stack}")
+
     def test_page_has_no_external_resources(self):
         # 不出现 http:// 或 https:// 的 script/link 引用。文件头注释里允许写参考文档的 URL，
         # 所以先去掉注释再断言：正文里一个外链都没有。
