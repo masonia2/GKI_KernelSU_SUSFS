@@ -71,6 +71,9 @@ runs:
         install -m 0755 "$source_dir/bin/nm-arm64" "$module_dir/bin/nm-arm64"
         install -m 0755 "$source_dir/bin/nm-arm" "$module_dir/bin/nm-arm"
         sed -i "s/^versionCode=.*/versionCode=1/" "$module_dir/module.prop"
+        # Strip upstream updateJson so KernelSU Manager does not prompt users
+        # to replace this SHA-pinned metamodule with a mismatched release.
+        sed -i '/^updateJson=/d' "$module_dir/module.prop"
         printf '%s\n' "$actual_commit" > "$module_dir/NOMOUNT_SOURCE_COMMIT"
         (
           cd "$module_dir"

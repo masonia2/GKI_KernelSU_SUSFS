@@ -73,9 +73,9 @@ on:
         type: boolean
         default: true
       brand_name:
-        description: "内核名后缀 (留空 = 尽量贴近原厂，不追加 -Wild)"
+        description: "内核名后缀 (默认 Meridian；留空 = 尽量贴近原厂，不追加后缀；后续配合 SUSFS 隐藏)"
         type: string
-        default: ""
+        default: "Meridian"
       keep_kmi:
         description: "保留原厂 KMI 代际后缀"
         type: boolean
