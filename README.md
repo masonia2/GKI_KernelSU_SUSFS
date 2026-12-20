@@ -72,7 +72,7 @@
 - **内存与 ZRAM**：`watermark_boost_factor=0`、`vfs_cache_pressure=50`、`page-cluster=0`、`MGLRU min_ttl_ms=0`（不提前杀后台）；自动探测 `zram0` 多算法重压缩节点，以 `zstd` 压缩闲置页，检测到系统 `mmd` 托管时整段自动避让。
 - **I/O 与功耗**：物理盘 `sd*` 切换至 `adios`（跳过 `loop` / `zram` / `ram`）、开启 `workqueue/power_efficient`、休眠前跳过 `sync`。
 
-> *注：ZRAM 闲置页重压缩固定采用 `echo all > idle` → 宽限 60s → `type=idle`（源码层面不依赖 `CONFIG_ZRAM_TRACK_ENTRY_ACTIME`），该项与伴侣模块整体体验仍需真机实测验证。*
+> *注：ZRAM 闲置页重压缩固定采用 `echo all > idle` → 宽限 60s → `type=idle`（源码层面不依赖 `CONFIG_ZRAM_TRACK_ENTRY_ACTIME`）。**K100 Pro Max 真机实测（`M098FE` / `songyuan`，HyperOS 4）**：实际加载的是 `/vendor_dlkm/lib/modules/zram.ko`（高通 `QPaCE` / `DREEM` 定制版，依赖 `qpace_drv`），不含 `recomp_algorithm` / `recompress` 节点，伴侣模块会自动跳过 `zram` 段并保留原厂硬件压缩加速。若同时使用 Scene 附加模块 2，请关闭 `ENABLE_VM=0` 与 `ENABLE_ZRAM_RECOMP=0`。*
 
 ### 工程化与门禁
 

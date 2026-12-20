@@ -94,8 +94,9 @@
 登记，这是内核的限制（之后写入会返回"设备忙"）。模块在 `post-fs-data` 阶段尝试登记；
 如果那时 zram0 已经被系统初始化好了，这一项会自动跳过并在日志里说明。
 
-另外内核需要提供 `/sys/block/zram0/recomp_algorithm` 与 `/sys/block/zram0/recompress`
+另外内核（以及实际加载的 `zram.ko`）需要提供 `/sys/block/zram0/recomp_algorithm` 与 `/sys/block/zram0/recompress`
 （即 `CONFIG_ZRAM_MULTI_COMP=y`），否则同样跳过。
+> **REDMI K100 Pro Max 真机实测（`M098FE` / `songyuan`，HyperOS 4）**：虽然 `/proc/config.gz` 与未加载的 `system_dlkm` 模块里写有 `CONFIG_ZRAM_MULTI_COMP=y`，但真机实际加载的是 `/vendor_dlkm/lib/modules/zram.ko`（高通 `QPaCE` / `DREEM` 动态软硬路由定制版，依赖 `qpace_drv`），**不含 `recomp_algorithm` / `recompress` 节点**（另有私有 `zgroup_enable` 节点）。本模块会按预期自动跳过 `zram` 段，不替换原厂 `zram.ko` 以保留硬件压缩加速。
 
 重压缩本身的做法是：先把 zram 里现有的槽位标记为闲置，等 60 秒让仍在使用的页
 "翻身"，再只对仍闲置的页用辅助算法压一遍，用一小段 CPU 换更多可用的 swap 空间。
@@ -106,15 +107,14 @@
 ```sh
 su -c 'sysctl net.ipv4.tcp_congestion_control net.ipv4.tcp_slow_start_after_idle net.ipv4.tcp_notsent_lowat'
 su -c 'sysctl vm.watermark_boost_factor vm.vfs_cache_pressure vm.page-cluster'
-su -c 'tc qdisc show dev wlan0 root'
+su -c 'tc qdisc show dev wlan0'
 su -c 'cat /sys/block/sda/queue/scheduler'
 su -c 'cat /sys/block/zram0/recomp_algorithm'
 su -c 'cat /sys/module/workqueue/parameters/power_efficient /sys/power/sync_on_suspend'
 ```
 
-脚本以 `[K100PM-Opt]` 开头的日志输出到标准输出，由 KernelSU 收集。按 KernelSU 版本
-不同，可以在 `su -c 'dmesg | grep K100PM-Opt'` 或 `logcat -d -s KernelSU` 里看到。
-开机阶段会被大量"节点不存在"以外的信息淹没时，直接搜 `K100PM-Opt` 即可。
+脚本以 `[K100PM-Opt]` 开头的日志输出到标准输出（未写入 `/dev/kmsg`），`dmesg` 中通常看不到；
+按 KernelSU 管理器版本不同，需在模块输出或对应日志中查看。
 
 ## WebUI 调节
 
@@ -143,4 +143,5 @@ su -c 'cat /sys/module/workqueue/parameters/power_efficient /sys/power/sync_on_s
 - `workqueue/power_efficient` 只对写入之后才创建的工作队列生效，所以模块在最早的
   `post-fs-data` 阶段就写一次。
 - 不要和其它改 zram、拥塞控制或 I/O 调度器的模块同时使用。
+- **与 Scene 附加模块 2（`scene_swap_controller`）共存**：请在 WebUI 或 `config.conf` 中关闭 `ENABLE_VM=0` 与 `ENABLE_ZRAM_RECOMP=0`（改完重启一次以交还给 Scene）；网络（BBR/fq）、ADIOS 与低功耗开关无冲突，可保留开启。
 - 不要与其它模块同时去抢 `tc` 队列；若被别的模块改回去，下一次巡检会再设回 `fq`。

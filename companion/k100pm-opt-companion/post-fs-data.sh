@@ -336,11 +336,11 @@ net_target_ifaces() {
 }
 
 # net_if_is_fq <接口>：该接口的根队列已经是 fq
+# 不用 "tc qdisc show dev <if> root"：Android 自带 /system/bin/tc 的 show 不支持 root 参数。
 net_if_is_fq() {
-    _nf_out=$(tc qdisc show dev "$1" root 2>/dev/null) || return 1
+    _nf_out=$(tc qdisc show dev "$1" 2>/dev/null) || return 1
     [ -n "$_nf_out" ] || return 1
-    set -- $_nf_out
-    [ "$2" = "fq" ]
+    printf '%s\n' "$_nf_out" | grep -Eq '^qdisc[[:space:]]+fq[[:space:]]+[^[:space:]]+[[:space:]]+root([[:space:]]|$)'
 }
 
 # net_apply_fq：根队列不是 fq 才重设。失败只对每个接口记一次日志，避免巡检刷屏。

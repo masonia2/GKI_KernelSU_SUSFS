@@ -221,8 +221,14 @@ echo "tc $*" >> "$K100PM_TEST_STUB_LOG"
 [ "$1" = qdisc ] || exit 0
 case "$2" in
   show)
+    if [ "${5:-}" = "root" ]; then
+      echo 'What is "root"? Try "tc qdisc help".' >&2
+      exit 255
+    fi
     kind=$(grep "^$4=" "$K100PM_TEST_TC_STATE" 2>/dev/null | cut -d= -f2)
     echo "qdisc ${kind:-noqueue} 8001: root refcnt 2"
+    echo "qdisc pfifo_fast 0: parent :1 bands 3"
+    echo "qdisc clsact ffff: parent ffff:fff1"
     ;;
   replace)
     case " ${K100PM_TEST_TC_FAIL_IF:-} " in *" $4 "*) exit 1;; esac
@@ -766,7 +772,13 @@ class ServiceQdiscTest(SandboxTestCase):
         self.sbx.set_qdisc("wlan0", "fq")
         self.assert_ok(self.sbx.run("service.sh"))
         self.assertNotIn(REPLACE_WLAN0, self.sbx.stub_calls())
-        self.assertIn("tc qdisc show dev wlan0 root", self.sbx.stub_calls())
+        self.assertIn("tc qdisc show dev wlan0", self.sbx.stub_calls())
+
+    def test_replaces_fq_codel_root_with_fq(self):
+        self.sbx.iface("wlan0")
+        self.sbx.set_qdisc("wlan0", "fq_codel")
+        self.assert_ok(self.sbx.run("service.sh"))
+        self.assertIn(REPLACE_WLAN0, self.sbx.stub_calls())
 
     def test_skips_qdisc_when_tc_is_missing(self):
         self.seed_ifaces()
