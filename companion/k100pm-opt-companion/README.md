@@ -1,6 +1,6 @@
-# K100PM-Opt-Companion
+# Meridian Companion（`K100PM-Opt-Companion`）
 
-REDMI K100 Pro Max（内核 `6.12.69-android16`，GKI）的**可卸载用户态调优伴侣模块**。
+**Meridian** 项目配套的可卸载用户态调优伴侣模块（REDMI K100 Pro Max，内核 `6.12.69-android16`，GKI；当前安装包为 `K100PM-Opt-Companion-v1.0.0.zip`，模块 ID 为 `k100pm_opt_companion`）。
 
 它只在开机后写一遍运行时参数（sysctl、sysfs、qdisc、I/O 调度器），不改任何系统文件，
 也不替换任何分区。**在 KernelSU 管理器里一键停用或卸载，重启后完全还原。**
