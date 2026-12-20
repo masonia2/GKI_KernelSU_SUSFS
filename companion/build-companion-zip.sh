@@ -85,6 +85,7 @@ trap 'rm -rf -- "$WORK"' EXIT
 STAGE=$WORK/stage
 mkdir -- "$STAGE"
 for name in "${RELEASE_FILES[@]}"; do
+    mkdir -p -- "$STAGE/$(dirname -- "$name")"
     cp -- "$MODULE_DIR/$name" "$STAGE/$name"
 done
 

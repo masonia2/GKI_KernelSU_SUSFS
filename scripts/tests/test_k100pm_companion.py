@@ -122,7 +122,7 @@ class FileLevelTest(unittest.TestCase):
     def test_all_text_files_are_lf(self):
         files = sorted(path for path in MODULE_DIR.rglob("*") if path.is_file())
         self.assertEqual(
-            sorted(path.name for path in files),
+            sorted(path.relative_to(MODULE_DIR).as_posix() for path in files),
             sorted(RELEASE_FILES),
             "模块目录里出现了非发布文件",
         )
@@ -824,7 +824,9 @@ class ServiceBackgroundTest(SandboxTestCase):
             self.sbx.wait_until(lambda: self.sbx.value(N_ZRAM_RECOMPRESS) == "type=idle")
         )
         self.assertEqual(self.sbx.value(N_ZRAM_IDLE), "all")
-        self.assertEqual(self.sbx.count_calls("sleep 1"), 2, "一次延时 + 一次闲置宽限")
+        # 一次延时（配置为 1 秒）+ 一次闲置宽限（配置的 1 秒被抬到下限 60 秒）
+        self.assertEqual(self.sbx.count_calls("sleep 1"), 1)
+        self.assertGreaterEqual(self.sbx.count_calls("sleep 60"), 1)
         out = self.sbx.output()
         self.assertLess(out.index("zram0/idle = all"), out.index("zram0/recompress = type=idle"))
 
@@ -851,6 +853,7 @@ class ServiceBackgroundTest(SandboxTestCase):
         self.seed_zram_ready()
         self.sbx.set_prop("init.svc.mmd", "running")
         self.start(ZRAM_RECOMP_DELAY_SEC=1, QDISC_WATCH_SEC=0)
+        self.proc.wait(timeout=30)
         self.assertTrue(self.sbx.wait_quiet())
         self.assertEqual(self.sbx.value(N_ZRAM_IDLE), "")
         self.assertEqual(self.sbx.value(N_ZRAM_RECOMPRESS), "")
@@ -859,6 +862,7 @@ class ServiceBackgroundTest(SandboxTestCase):
     def test_zram_recomp_not_triggered_when_algorithm_is_not_registered(self):
         self.seed_zram_ready(recomp_algo="")
         self.start(ZRAM_RECOMP_DELAY_SEC=1, QDISC_WATCH_SEC=0)
+        self.proc.wait(timeout=30)
         self.assertTrue(self.sbx.wait_quiet())
         self.assertEqual(self.sbx.value(N_ZRAM_RECOMPRESS), "")
 
@@ -1283,7 +1287,8 @@ class WebuiBridgeTest(SandboxTestCase):
         self.assertEqual(self.sbx.value(N_VFS_PRESSURE), "50")
         self.assertEqual(self.sbx.value(N_WQ_POWER), "1")
         self.assertEqual(self.sbx.value(N_SYNC), "0")
-        self.assertEqual(self.sbx.value(sched_node("sda")), "adios")
+        self.assertEqual(self.sbx.value(sched_node("sdb")), "adios")
+        self.assertEqual(self.sbx.value(sched_node("sda")), "none [adios] kyber")
         self.assertIn(REPLACE_WLAN0, self.sbx.stub_calls())
         self.assertEqual(self.sbx.count_calls("sleep"), 0, "apply 不得启动后台任务")
         self.assertIsNone(self.sbx.value(N_RUNID))

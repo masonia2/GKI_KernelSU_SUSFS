@@ -68,7 +68,7 @@ key_type() {
             ;;
         QDISC_WATCH_SEC) printf 'int:0:86400:5\n' ;;
         MGLRU_MIN_TTL_MS) printf 'int:0:3600000:100\n' ;;
-        ZRAM_RECOMP_DELAY_SEC) printf 'int:1:86400:10\n' ;;
+        ZRAM_RECOMP_DELAY_SEC) printf 'int:10:86400:10\n' ;;
         ZRAM_RECOMP_IDLE_SEC) printf 'int:60:3600:5\n' ;;
         ZRAM_RECOMP_INTERVAL_SEC) printf 'int:0:604800:60\n' ;;
         ZRAM_RECOMP_ALGO) printf 'enum:lzo-rle,lz4,zstd\n' ;;

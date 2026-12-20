@@ -181,7 +181,7 @@
     <div class="row"><div class="txt"><div class="t">用 all 标记闲置页</div><div class="d">依据 android16-6.12 源码不依赖 ACTIME，尚待真机确认</div></div>
       <input type="checkbox" class="switch" data-key="ZRAM_IDLE_ALL_MARK"></div>
     <div class="row"><div class="txt"><div class="t">首次执行延时</div><div class="d">开机后多少秒做第一次</div></div>
-      <div class="ctl"><input type="range" class="slider" data-key="ZRAM_RECOMP_DELAY_SEC" min="1" max="86400" step="10"><span class="val" id="v-ZRAM_RECOMP_DELAY_SEC"></span></div></div>
+      <div class="ctl"><input type="range" class="slider" data-key="ZRAM_RECOMP_DELAY_SEC" min="10" max="86400" step="10"><span class="val" id="v-ZRAM_RECOMP_DELAY_SEC"></span></div></div>
     <div class="row"><div class="txt"><div class="t">闲置宽限期</div><div class="d">越短压得越多：更省内存，CPU 突发更大</div></div>
       <div class="ctl"><input type="range" class="slider" data-key="ZRAM_RECOMP_IDLE_SEC" min="60" max="3600" step="5"><span class="val" id="v-ZRAM_RECOMP_IDLE_SEC"></span></div></div>
     <div class="row"><div class="txt"><div class="t">重复间隔</div><div class="d">0 = 只跑一次</div></div>

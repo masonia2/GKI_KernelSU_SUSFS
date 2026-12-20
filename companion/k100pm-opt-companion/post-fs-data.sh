@@ -180,7 +180,7 @@ zram_idle_age_tracking() {
 # 标记方式固定是 echo all > idle：把现有槽位全部标记为闲置，再用宽限期让仍在使用的页
 # 脱离闲置。依据 android16-6.12 的 drivers/block/zram/zram_drv.c，这种方式不依赖
 # CONFIG_ZRAM_TRACK_ENTRY_ACTIME（未启用时 mark_idle() 里 is_idle 恒为 1，idle_store
-# 对 "all" 无条件放行，重压缩只看 ZRAM_IDLE 标志），但尚待真机确认。
+# 对 "all" 无条件放行，重压缩只看槽位上的闲置标志位），但尚待真机确认。
 # ZRAM_IDLE_ALL_MARK=0 为保守模式：内核未启用 ACTIME 就不做闲置页重压缩。
 zram_idle_recomp_allowed() {
     is_on "$ZRAM_IDLE_ALL_MARK" && return 0

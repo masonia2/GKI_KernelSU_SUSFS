@@ -127,6 +127,7 @@ su -c 'cat /sys/module/workqueue/parameters/power_efficient /sys/power/sync_on_s
 - 「保存并立即应用」会把能即时生效的项（TCP、vm、MGLRU、adios、功耗开关、fq）马上写进去；
   标了"需重启"的项（zram 相关、fq 巡检间隔）在重启后生效。
 - 「恢复默认」把控件调回出厂值，仍需点保存才会写入。
+- **开源来源**：JS 桥遵循 [KernelSU 官方 WebUI 文档](https://github.com/tiann/KernelSU/blob/main/website/docs/guide/module-webui.md) 与官方 `kernelsu` 包的 `window.ksu`（`spawn` / `exec` / `toast` / `moduleInfo`）调用约定；页面骨架与胶囊开关样式改编自 `Analytical-CN/Modules-Updater`（MIT License，`Copyright (c) 2026 Analytical_CN`，完整许可文本见 `webroot/index.html` 文件头）。
 
 关于闲置页重压缩：本模块固定用 `echo all > idle` 标记闲置页。依据 android16-6.12 的
 `drivers/block/zram/zram_drv.c`，这种方式不依赖 `CONFIG_ZRAM_TRACK_ENTRY_ACTIME`

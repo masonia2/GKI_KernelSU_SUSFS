@@ -557,6 +557,10 @@ jobs:
                 exit 1
                 ;;
             esac
+            if [ "${#ARTIFACT_TAG}" -gt 32 ]; then
+              echo "::error title=artifact_tag::artifact_tag is longer than 32 characters"
+              exit 1
+            fi
             TAG_LABEL=" (${ARTIFACT_TAG})"
             TAG_SUFFIX="-${ARTIFACT_TAG}"
           fi
