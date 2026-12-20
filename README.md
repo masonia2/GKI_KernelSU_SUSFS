@@ -52,7 +52,8 @@
 
 ### 内核侧（Meridian GKI）
 
-- **Root 与隐藏**：默认内置官方 **`tiann/KernelSU`**（GKI 模式，自动匹配同 commit 管理器 APK）、`SUSFS`（用户态仅搭配 `BRENE`）、`NoMount`、`Baseband Guard`、Unicode 零宽修复。
+- **品牌与刷入界面**：默认 `brand_name="Meridian"`，AnyKernel3 刷入包自动定制 `MERIDIAN` Banner 与精简文案（`BRENE` 填入原厂 `uname` 后即可隐藏）。
+- **Root 与隐藏**：默认内置官方 **`tiann/KernelSU`**（GKI 模式，自动匹配同 commit 管理器 APK）、`SUSFS`（用户态仅搭配 `BRENE`）、`NoMount`（打包时自动移除 `updateJson=` 防止误更错配）、`Baseband Guard`、Unicode 零宽修复。
 - **HyperOS 4 关键修复**：合入 **PR #371**（EROFS LZ4 解压边界 `+32 → +65`）与 **Issue #366**（`scripts/kallsyms.c` 编译修复），并精确透传原厂编译时间戳（保留单日双空格 `%e` 格式）。
 - **精选低风险优化（`main` 默认开启，可逐项关闭）**：
   - 功耗与调试精简：`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`、`CONFIG_SUSPEND_SKIP_SYNC=y`、关闭 PM 调试三件套（`PM_DEBUG` / `PM_ADVANCED_DEBUG` / `PM_SLEEP_DEBUG`）；刻意保留 `SCHEDSTATS` / `SCHED_DEBUG` / `SCHED_INFO`（关闭会改变结构体布局导致厂商模块 CRC 不匹配）。
@@ -61,19 +62,19 @@
   - `-mtune=oryon-1` 自动探测：受限于当前 AOSP 预编译 `clang-r536225`（代码切点 `2024-07-23`，未含 Oryon 目标表），当前构建会**告警并自动跳过**，待工具链升级后自动生效。
 - **明确的“不做清单”**：拒绝 `BBRv3`（破坏 `tcp_*` ABI CRC）、`FullLTO`/`ThinLTO`、`CONFIG_HZ=300`、`silence_system_logspam`、`boeffla_wl_blocker`、`memcomp`、`KPM`、`DroidSpaces`、`USB Arsenal`、`NTSync` 与跨 KMI 强升 `android17-6.18`。
 
-### 用户态伴侣模块（Meridian Companion）
+### 用户态附加模块（Meridian Companion）
 
-详见 [companion/k100pm-opt-companion/README.md](companion/k100pm-opt-companion/README.md)。默认全部运行时优化已开启，**零内核 ABI 风险**，且自带单文件离线 WebUI（KernelSU v0.8.0+）：
+详见 [companion/k100pm-opt-companion/README.md](companion/k100pm-opt-companion/README.md)。默认全部运行时优化已开启，**零内核 ABI 风险**，且自带单文件离线 WebUI（KernelSU v0.8.0+，覆盖升级通过 `customize.sh` 自动保留旧 `config.conf`）：
 
-- **网络**：启用 `bbr` + TCP 时延参数（`tcp_slow_start_after_idle=0`、`tcp_notsent_lowat=131072`），按接口给 `wlan0` / `rmnet_data*` 挂 `fq`（每 60 秒轻量巡检）。
+- **网络**：启用 `bbr` + TCP 时延参数（`tcp_slow_start_after_idle=0`、`tcp_notsent_lowat=131072`），按接口给 `wlan0` / `rmnet_data*` 挂 `fq`（每 60 秒轻量巡检，已适配 Android `/system/bin/tc`）。
 - **内存**：`watermark_boost_factor=0`、`vfs_cache_pressure=50`、`page-cluster=0`、`MGLRU min_ttl_ms=0`（不提前杀后台）；与 Scene 附加模块 2 共存时建议关闭 `ENABLE_VM=0`。
 - **I/O 与功耗**：物理盘 `sd*` 切换至 `adios`（跳过 `loop` / `zram` / `ram`）、开启 `workqueue/power_efficient`、休眠前跳过 `sync`。
 
-> *注：经 K100 Pro Max 真机（`M098FE` / `songyuan`，HyperOS 4）实测，系统实际加载的是 `/vendor_dlkm/lib/modules/zram.ko`（高通 `QPaCE` / `DREEM` 定制版，依赖 `qpace_drv`），不含 `recomp_algorithm` / `recompress` 节点，伴侣模块已移除 `zram` 二段重压缩功能以保留原厂硬件压缩加速；覆盖升级通过 `customize.sh` 自动保留旧 `config.conf`。*
+> *注：经 K100 Pro Max 真机（`M098FE` / `songyuan`，HyperOS 4）实测，系统实际加载的是 `/vendor_dlkm/lib/modules/zram.ko`（高通 `QPaCE` / `DREEM` 定制版，依赖 `qpace_drv`），不含 `recomp_algorithm` / `recompress` 节点，附加模块已移除 `zram` 二段重压缩功能以保留原厂硬件压缩加速。*
 
 ### 工程化与门禁
 
-- **云端 CI 门禁（已实测）**：
+- **云端 CI 门禁（Run `#50573624707` 实测 9/9 全绿）**：
   - `abi-gate`：`10266 symbols compared against stock, 0 differ`
   - `scan-patch-rejects`：`0 reject`
   - 负向安全门禁：`FANOTIFY` / `DEVTMPFS` / `POSIX_MQUEUE` / `USER_NS` 全关
@@ -104,7 +105,7 @@
 ## 刷入与 `BRENE` 隐藏要点
 
 1. 刷前必备份原厂 `boot.img` 和 `init_boot.img`；若原为 KernelSU LKM 模式，先将 `init_boot.img` 恢复为原厂。
-2. 刷入本次产出的 `*-opt-AnyKernel3.zip`（或 `main` 分支的 `AnyKernel3` 压缩包），并安装同次构建自带的官方 `KernelSU` 管理器 APK。
+2. 刷入本次产出的 `*-opt-AnyKernel3.zip`，并安装同次构建自带的官方 `KernelSU` 管理器 APK。
 3. 刷入配套 `NoMount-Metamodule-*` 内的 `.zip`（勿与 `NoMount-Suite` 等其他元模块混装）。
 4. SUSFS 管理模块**仅保留 `BRENE` 最新版**（勿与 `sidex15/susfs4ksu-module` / `ReSuSFS` 同装），并填入 `K100PM-PostInstall-Guide` 给出的原厂 `uname` 伪装值：
    - `release`：`6.12.69-android16-6-g0a1dc0413ec7-ab16271006-4k`
@@ -141,7 +142,7 @@ config/stock_defconfig                    # K100 Pro Max 原厂纯净 IKCONFIG
 profiles/k100pm-6.12.69.json              # 原厂 boot.img 解析档案（已脱敏）
 scripts/inspect_boot.py                   # 原厂镜像解析与参数更新工具
 scripts/verify_artifacts.py               # 产物正/负向门禁质检脚本
-scripts/tests/                            # 本地单元测试（编排 / CI 修复 / 补丁 / 伴侣模块 / 质检）
+scripts/tests/                            # 本地单元测试（编排 / CI 修复 / 补丁 / 附加模块 / 质检）
 ```
 
 ---
@@ -149,7 +150,7 @@ scripts/tests/                            # 本地单元测试（编排 / CI 修
 ## 致谢与开源协议
 
 - **主仓库协议**：[GNU GPL-3.0](LICENSE)（第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
-- **伴侣模块 WebUI 协议**：JS 桥遵循 KernelSU 官方 WebUI 文档与 `kernelsu` 包约定；页面骨架与胶囊开关样式改编自 `Analytical-CN/Modules-Updater`（**MIT License**，`Copyright (c) 2026 Analytical_CN`，完整许可全文随 `companion/k100pm-opt-companion/webroot/index.html` 保留）。
+- **附加模块 WebUI 协议**：JS 桥遵循 KernelSU 官方 WebUI 文档与 `kernelsu` 包约定；页面骨架与胶囊开关样式改编自 `Analytical-CN/Modules-Updater`（**MIT License**，`Copyright (c) 2026 Analytical_CN`，完整许可全文随 `companion/k100pm-opt-companion/webroot/index.html` 保留）。
 - **核心上游与参考项目**：
   - [WildKernels/GKI_KernelSU_SUSFS](https://github.com/WildKernels/GKI_KernelSU_SUSFS)（构建流水线基座；如需支持原作者请前往上游仓库）
   - [WildKernels/kernel_patches](https://github.com/WildKernels/kernel_patches) · [Sultan / kerneltoast](https://github.com/kerneltoast)

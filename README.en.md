@@ -52,7 +52,8 @@ Extracted from the clean stock `boot.img` ([profiles/k100pm-6.12.69.json](profil
 
 ### Kernel Side (Meridian GKI)
 
-- **Root & hiding**: Official **`tiann/KernelSU`** (built-in GKI mode with matched manager APK), `SUSFS` (pair with `BRENE` only), `NoMount`, `Baseband Guard`, and Unicode zero-width fix.
+- **Branding & flasher UI**: Defaults to `brand_name="Meridian"` and customizes AnyKernel3 with a `MERIDIAN` banner and concise flasher text (still spoofed to stock `uname` via `BRENE`).
+- **Root & hiding**: Official **`tiann/KernelSU`** (built-in GKI mode with matched manager APK), `SUSFS` (pair with `BRENE` only), `NoMount` (strips upstream `updateJson=` to prevent mismatched auto-update prompts), `Baseband Guard`, and Unicode zero-width fix.
 - **HyperOS 4 fixes**: **PR #371** (EROFS LZ4 decompression margin `+32 → +65`), **Issue #366** (`scripts/kallsyms.c` build fix), and exact stock build-timestamp forwarding (preserving single-digit `%e` double spacing).
 - **Curated optimizations (`main`, all toggleable)**:
   - Power & debug trimming: `CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`, `CONFIG_SUSPEND_SKIP_SYNC=y`, and PM debug trio off (`PM_DEBUG` / `PM_ADVANCED_DEBUG` / `PM_SLEEP_DEBUG`). `SCHEDSTATS` / `SCHED_DEBUG` / `SCHED_INFO` stay enabled by default because disabling them alters struct layouts and breaks vendor module CRCs.
@@ -65,7 +66,7 @@ Extracted from the clean stock `boot.img` ([profiles/k100pm-6.12.69.json](profil
 
 See [companion/k100pm-opt-companion/README.md](companion/k100pm-opt-companion/README.md) (Chinese). Ships with all runtime optimizations enabled by default, zero kernel ABI risk, and a single-file offline WebUI (KernelSU v0.8.0+):
 
-- **Networking**: `bbr`, `tcp_slow_start_after_idle=0`, `tcp_notsent_lowat=131072`, and `fq` root qdisc on `wlan0` / `rmnet_data*` (60s lightweight check).
+- **Networking**: `bbr`, `tcp_slow_start_after_idle=0`, `tcp_notsent_lowat=131072`, and `fq` root qdisc on `wlan0` / `rmnet_data*` (60s lightweight check, adapted for Android `/system/bin/tc`).
 - **VM**: `watermark_boost_factor=0`, `vfs_cache_pressure=50`, `page-cluster=0`, `MGLRU min_ttl_ms=0`; set `ENABLE_VM=0` when using Scene Addon 2 alongside it.
 - **I/O & power**: Switches `sd*` block devices to `adios` (ignoring `loop`/`zram`/`ram`), enables `workqueue/power_efficient`, and sets `sync_on_suspend=0`.
 
@@ -73,7 +74,7 @@ See [companion/k100pm-opt-companion/README.md](companion/k100pm-opt-companion/RE
 
 ### Quality Gates
 
-- **Cloud CI gates (verified)**:
+- **Cloud CI gates (Run `#50573624707` verified 9/9 green)**:
   - `abi-gate`: `10266 symbols compared against stock, 0 differ`
   - `scan-patch-rejects`: `0 reject`
   - Negative safety guards: `FANOTIFY`, `DEVTMPFS`, `POSIX_MQUEUE`, and `USER_NS` all off
