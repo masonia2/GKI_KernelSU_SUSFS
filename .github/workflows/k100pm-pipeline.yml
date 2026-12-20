@@ -106,9 +106,9 @@ on:
         type: boolean
         default: true
       use_trim_debug:
-        description: "优化: 关闭 PM 调试三件套 CONFIG_PM_DEBUG / CONFIG_PM_ADVANCED_DEBUG / CONFIG_PM_SLEEP_DEBUG"
+        description: "优化: 关闭 PM 调试三件套 CONFIG_PM_DEBUG / CONFIG_PM_ADVANCED_DEBUG / CONFIG_PM_SLEEP_DEBUG (默认关: 几乎不省电，却会丢掉休眠掉电排障节点)"
         type: boolean
-        default: true
+        default: false
       use_trim_sched_debug:
         description: "优化: 关闭 CONFIG_SCHEDSTATS / CONFIG_SCHED_DEBUG (默认关: 会改变 struct task_struct / struct rq 布局, 导致 ABI CRC 偏移)"
         # Default false on purpose, backed by source evidence on android16-6.12:

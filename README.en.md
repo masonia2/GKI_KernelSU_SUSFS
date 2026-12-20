@@ -56,11 +56,11 @@ Extracted from the clean stock `boot.img` ([profiles/k100pm-6.12.69.json](profil
 - **Root & hiding**: Official **`tiann/KernelSU`** (built-in GKI mode with matched manager APK), `SUSFS` (pair with `BRENE` only), `NoMount` (strips upstream `updateJson=` to prevent mismatched auto-update prompts), `Baseband Guard`, and Unicode zero-width fix.
 - **HyperOS 4 fixes**: **PR #371** (EROFS LZ4 decompression margin `+32 → +65`), **Issue #366** (`scripts/kallsyms.c` build fix), and exact stock build-timestamp forwarding (preserving single-digit `%e` double spacing).
 - **Curated optimizations (`main`, all toggleable)**:
-  - Power & debug trimming: `CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`, `CONFIG_SUSPEND_SKIP_SYNC=y`, and PM debug trio off (`PM_DEBUG` / `PM_ADVANCED_DEBUG` / `PM_SLEEP_DEBUG`). `SCHEDSTATS` / `SCHED_DEBUG` / `SCHED_INFO` stay enabled by default because disabling them alters struct layouts and breaks vendor module CRCs.
-  - 3 vendored patches (details & hashes in [.github/patches/k100pm-opt/README.md](.github/patches/k100pm-opt/README.md)): `reduce_freeze_timeout.patch` (`20s → 1s`, byte-identical to WildKernels/Sultan including `return n;`), `f2fs` `DEF_MIN_FSYNC_BLOCKS` `8 → 20`, and IRQ CPU hotplug log reduction.
+  - Power tuning: `CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y` and `CONFIG_SUSPEND_SKIP_SYNC=y`. Stock PM debug trio (`PM_DEBUG` / `PM_ADVANCED_DEBUG` / `PM_SLEEP_DEBUG`) stays enabled by default (negligible power saving, valuable for sleep/wakeup drain debugging; `use_trim_debug` remains toggleable), and `SCHEDSTATS` / `SCHED_DEBUG` / `SCHED_INFO` stay enabled because disabling them alters struct layouts and breaks vendor module CRCs.
+  - 2 vendored patches (details & hashes in [.github/patches/k100pm-opt/README.md](.github/patches/k100pm-opt/README.md)): `reduce_freeze_timeout.patch` (`20s → 1s`, byte-identical to WildKernels/Sultan including `return n;`) and `f2fs` `DEF_MIN_FSYNC_BLOCKS` `8 → 20` (`silence_irq_cpu_logspam.patch` removed as negligible power saving while hiding affinity failures).
   - **ADIOS 3.3.0** (`firelzrd/adios`, out-of-tree `all:`/`clean:` targets stripped): built in as `CONFIG_MQ_IOSCHED_ADIOS=y` with `# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set`, switched at runtime by the companion module.
   - `-mtune=oryon-1` probe: the prebuilt `clang-r536225` (branched `2024-07-23`) lacks Oryon target tables, so the build safely logs a warning and skips it until the toolchain advances.
-- **Explicit non-goals**: `BBRv3` (shifts `tcp_*` ABI CRCs), `FullLTO`/`ThinLTO`, `CONFIG_HZ=300`, `silence_system_logspam`, `boeffla_wl_blocker`, `memcomp`, `KPM`, `DroidSpaces`, `USB Arsenal`, `NTSync`, and cross-KMI jumps to `android17-6.18`.
+- **Explicit non-goals**: `BBRv3` (shifts `tcp_*` ABI CRCs), `FullLTO`/`ThinLTO`, `CONFIG_HZ=300`, `silence_system_logspam`, `silence_irq_cpu_logspam`, `boeffla_wl_blocker`, `memcomp`, `KPM`, `DroidSpaces`, `USB Arsenal`, `NTSync`, and cross-KMI jumps to `android17-6.18`.
 
 ### Userspace Module (Meridian Companion)
 
@@ -95,7 +95,7 @@ See [companion/k100pm-opt-companion/README.md](companion/k100pm-opt-companion/RE
      --config <built.config> \
      --image <Image> \
      --ak3-zip <*-opt-AnyKernel3.zip> \
-     --opt --expect-trim-debug \
+     --opt \
      --check-companion-zip <K100PM-Opt-Companion-v1.0.0.zip> \
      --expect-timestamp "<stock-timestamp>"
    ```

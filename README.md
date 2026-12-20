@@ -56,11 +56,11 @@
 - **Root 与隐藏**：默认内置官方 **`tiann/KernelSU`**（GKI 模式，自动匹配同 commit 管理器 APK）、`SUSFS`（用户态仅搭配 `BRENE`）、`NoMount`（打包时自动移除 `updateJson=` 防止误更错配）、`Baseband Guard`、Unicode 零宽修复。
 - **HyperOS 4 关键修复**：合入 **PR #371**（EROFS LZ4 解压边界 `+32 → +65`）与 **Issue #366**（`scripts/kallsyms.c` 编译修复），并精确透传原厂编译时间戳（保留单日双空格 `%e` 格式）。
 - **精选低风险优化（`main` 默认开启，可逐项关闭）**：
-  - 功耗与调试精简：`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`、`CONFIG_SUSPEND_SKIP_SYNC=y`、关闭 PM 调试三件套（`PM_DEBUG` / `PM_ADVANCED_DEBUG` / `PM_SLEEP_DEBUG`）；刻意保留 `SCHEDSTATS` / `SCHED_DEBUG` / `SCHED_INFO`（关闭会改变结构体布局导致厂商模块 CRC 不匹配）。
-  - 3 项精选补丁（见 [.github/patches/k100pm-opt/README.md](.github/patches/k100pm-opt/README.md)）：冻结超时 `20s → 1s`（`reduce_freeze_timeout.patch`，与 Sultan / WildKernels 上游一致，含 `return n;`）、`f2fs` 最小 fsync 块数 `8 → 20`、IRQ CPU 热插拔告警降噪。
+  - 功耗调优：`CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`、`CONFIG_SUSPEND_SKIP_SYNC=y`；刻意保留原厂 PM 调试三件套（`PM_DEBUG` / `PM_ADVANCED_DEBUG` / `PM_SLEEP_DEBUG`——几乎不省电，却方便排查休眠唤醒漏电，仍保留 `use_trim_debug` 开关按需关闭）以及 `SCHEDSTATS` / `SCHED_DEBUG` / `SCHED_INFO`（关闭会改变结构体布局导致厂商模块 CRC 不匹配）。
+  - 2 项精选补丁（见 [.github/patches/k100pm-opt/README.md](.github/patches/k100pm-opt/README.md)）：冻结超时 `20s → 1s`（`reduce_freeze_timeout.patch`，与 Sultan / WildKernels 上游一致，含 `return n;`）、`f2fs` 最小 fsync 块数 `8 → 20`（已移除几乎不省电且掩盖诊断线索的 `silence_irq_cpu_logspam.patch`）。
   - **ADIOS 3.3.0** I/O 调度器（源自 `firelzrd/adios`，已剥离树外构建目标）：内置 `CONFIG_MQ_IOSCHED_ADIOS=y`，但保持 `# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set`，由伴侣模块按需切换。
   - `-mtune=oryon-1` 自动探测：受限于当前 AOSP 预编译 `clang-r536225`（代码切点 `2024-07-23`，未含 Oryon 目标表），当前构建会**告警并自动跳过**，待工具链升级后自动生效。
-- **明确的“不做清单”**：拒绝 `BBRv3`（破坏 `tcp_*` ABI CRC）、`FullLTO`/`ThinLTO`、`CONFIG_HZ=300`、`silence_system_logspam`、`boeffla_wl_blocker`、`memcomp`、`KPM`、`DroidSpaces`、`USB Arsenal`、`NTSync` 与跨 KMI 强升 `android17-6.18`。
+- **明确的“不做清单”**：拒绝 `BBRv3`（破坏 `tcp_*` ABI CRC）、`FullLTO`/`ThinLTO`、`CONFIG_HZ=300`、`silence_system_logspam`、`silence_irq_cpu_logspam`、`boeffla_wl_blocker`、`memcomp`、`KPM`、`DroidSpaces`、`USB Arsenal`、`NTSync` 与跨 KMI 强升 `android17-6.18`。
 
 ### 用户态附加模块（Meridian Companion）
 
@@ -95,7 +95,7 @@
      --config <built.config> \
      --image <Image> \
      --ak3-zip <*-opt-AnyKernel3.zip> \
-     --opt --expect-trim-debug \
+     --opt \
      --check-companion-zip <K100PM-Opt-Companion-v1.0.0.zip> \
      --expect-timestamp "<原厂时间戳>"
    ```
@@ -135,7 +135,7 @@
 ```text
 .github/workflows/k100pm-pipeline.yml     # 单机精简构建入口
 .github/actions/k100pm-opt/               # 优化补丁、Kconfig 注入与 Clang 探测
-.github/patches/k100pm-opt/               # 4 份精选补丁、来源说明与 SHA256SUMS.txt
+.github/patches/k100pm-opt/               # 3 份精选补丁、来源说明与 SHA256SUMS.txt
 companion/k100pm-opt-companion/           # Meridian Companion（运行时调优 + 离线 WebUI）
 companion/build-companion-zip.sh          # 可重现纯 LF 打包脚本
 config/stock_defconfig                    # K100 Pro Max 原厂纯净 IKCONFIG

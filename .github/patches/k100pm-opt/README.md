@@ -4,7 +4,7 @@ Low-risk kernel source patches applied by `.github/actions/k100pm-opt` with
 `patch -p1 --forward --no-backup-if-mismatch -i <file>`. Every file here is a
 git-style unified diff (`diff --git`, `a/` `b/` prefixes, `-p1`), pure LF.
 
-All four were dry-run applied with both `git apply --check` and GNU `patch -p1
+All three were dry-run applied with both `git apply --check` and GNU `patch -p1
 --dry-run --forward` to android.googlesource.com/kernel/common:
 
 | tree | commit |
@@ -37,18 +37,6 @@ The branch head is a moving ref: re-check applicability when it advances.
 - Effect: `fs/f2fs/segment.h` `DEF_MIN_FSYNC_BLOCKS` 8 -> 20 (still defined at
   that commit, line 806; fsyncs of up to that many dirty pages take the
   in-place-update path in `fs/f2fs/file.c`). Applies with a line offset only.
-
-### `silence_irq_cpu_logspam.patch` (Jebaitedneko)
-
-- Source: https://github.com/WildKernels/kernel_patches/blob/14baf6a7b405cb60405cbbed4dfa6909003cca33/common/silence_irq_cpu_logspam.patch
-- Original commit: `1ba30263ee151521ed2f8c8953161ed6a07a8dfc`, `Jebaitedneko <Jebaitedneko@gmail.com>`, 2021-10-07
-- Upstream file SHA256: `125a07662c660ff8ecf4c855d083381f7cf2ee61a67ac19bd4374bd09a4b0a36`
-- Vendored file SHA256: `125a07662c660ff8ecf4c855d083381f7cf2ee61a67ac19bd4374bd09a4b0a36`
-- Changes: none, byte-identical to upstream.
-- Effect: one line in `kernel/irq/cpuhotplug.c` (`migrate_one_irq()`),
-  `pr_warn_ratelimited("IRQ%u: set affinity failed(%d).\n"` ->
-  `pr_debug_ratelimited(...)`. The "no longer affine to CPU" message named by
-  the subject is already `pr_debug_ratelimited` in this tree.
 
 ### `0001-linux6.12.44-ADIOS-3.3.0.patch` (Masahito S, firelzrd)
 
@@ -89,11 +77,14 @@ The branch head is a moving ref: re-check applicability when it advances.
 
 ## Overlap with the other patch sets
 
-The first three files are the same bytes as the `common/` patches that
+The first two files are the same bytes as the `common/` patches that
 `.github/actions/performance` applies when the feature set contains `Perf`
-(`performance/action.yml:37,61,69`). The K100 Pro Max pipeline does not enable
+(`performance/action.yml:37,61`). The K100 Pro Max pipeline does not enable
 `Perf`; if both are ever on, the k100pm-opt step reports them as already
-present instead of failing. No other patch in this repository, in
-WildKernels/kernel_patches or in the SUSFS `50_add_susfs_in_gki-android16-6.12`
-patch touches `kernel/power/{process,main}.c`, `fs/f2fs/segment.h`,
-`kernel/irq/cpuhotplug.c`, `block/{Kconfig.iosched,Makefile,elevator.c}`.
+present instead of failing. (`silence_irq_cpu_logspam.patch` was intentionally
+dropped: the message is already ratelimited and silencing affinity failures
+saves negligible power while hiding diagnostic clues.) No other patch in this
+repository, in WildKernels/kernel_patches or in the SUSFS
+`50_add_susfs_in_gki-android16-6.12` patch touches
+`kernel/power/{process,main}.c`, `fs/f2fs/segment.h`,
+`block/{Kconfig.iosched,Makefile,elevator.c}`.

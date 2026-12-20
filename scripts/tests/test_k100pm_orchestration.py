@@ -76,7 +76,7 @@ BOOLEAN_INPUTS = set(ALL_NEW_INPUTS) - {"artifact_tag"}
 PIPELINE_DEFAULTS = {
     "use_oryon_tune": True,
     "use_power_opts": True,
-    "use_trim_debug": True,
+    "use_trim_debug": False,
     "use_trim_sched_debug": False,
     "use_opt_patches": True,
     "use_adios": True,
