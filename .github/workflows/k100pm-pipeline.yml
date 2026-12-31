@@ -44,7 +44,7 @@ on:
           - verified
         default: latest
       use_net:
-        description: "Networking (默认 CUBIC，内置 BBRv1 + IP_SET + IP6_NF_NAT + CAKE + CIFS + WireGuard)"
+        description: "Networking (默认 BBR + FQ + IP_SET + IP6_NF_NAT + CAKE + CIFS + WireGuard)"
         type: boolean
         default: true
       use_bbg:
@@ -85,10 +85,6 @@ on:
         default: false
       use_power_opts:
         description: "优化: CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y（休眠前同步沿用原厂默认值）"
-        type: boolean
-        default: true
-      use_adios:
-        description: "优化: 应用 ADIOS 补丁并内置 CONFIG_MQ_IOSCHED_ADIOS=y (不强改开机默认调度器, 由伴侣模块按需切换)"
         type: boolean
         default: true
 
@@ -403,41 +399,10 @@ jobs:
       custom_build_timestamp: ${{ inputs.custom_build_timestamp }}
       k100pm_profile: true
       use_power_opts: ${{ inputs.use_power_opts }}
-      use_adios: ${{ inputs.use_adios }}
       zip_anykernel3: true
       artifact_tag: opt
       use_bazel_disk_cache: true
     secrets: inherit
-
-  companion-module:
-    needs:
-      - build-k100pm
-    if: success()
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Build Meridian module zip
-        shell: bash
-        env:
-          OUTPUT_DIR: ${{ runner.temp }}/companion-dist
-        run: |
-          set -euo pipefail
-          mkdir -p "$OUTPUT_DIR"
-          bash companion/build-companion-zip.sh "$OUTPUT_DIR"
-          package="$OUTPUT_DIR/Meridian-v1.2.0.zip"
-          test -s "$package.sha256"
-          python3 scripts/verify_artifacts.py --opt --check-companion-zip "$package"
-
-      - name: Upload Meridian
-        uses: actions/upload-artifact@v7
-        with:
-          name: Meridian
-          path: |
-            ${{ runner.temp }}/companion-dist/Meridian-v1.2.0.zip
-            ${{ runner.temp }}/companion-dist/Meridian-v1.2.0.zip.sha256
-          if-no-files-found: error
-          compression-level: 0
 
   spoof-guide:
     needs:
@@ -462,7 +427,6 @@ jobs:
           MODE: ${{ inputs.commit_mode }}
           NET: ${{ inputs.use_net }}
           OPT_POWER: ${{ inputs.use_power_opts }}
-          OPT_ADIOS: ${{ inputs.use_adios }}
         run: |
           set -euo pipefail
           mkdir -p guide
@@ -470,7 +434,6 @@ jobs:
           VERIFY_FLAGS="--opt"
           if [ "$NET" != true ]; then VERIFY_FLAGS+=" --no-net"; fi
           if [ "$OPT_POWER" != true ]; then VERIFY_FLAGS+=" --opt-no-power"; fi
-          if [ "$OPT_ADIOS" != true ]; then VERIFY_FLAGS+=" --opt-no-adios"; fi
           cat <<EOF > "$GUIDE"
           # K100 Pro Max (opt) 构建摘要与 BRENE 伪装清单
 
@@ -481,8 +444,8 @@ jobs:
           - Root 分支: \`${ROOT_VARIANT}\` (\`${ROOT_COMMIT}\`)
           - SUSFS Commit: \`${SUSFS_COMMIT}\`
           - NoMount Commit: \`${NOMOUNT_COMMIT}\`
-          - 内置 NTFS3。ADIOS 内置开关为 ${OPT_ADIOS}，开机调度器沿用原厂选择。
-          - 网络增强开关为 ${NET}。默认使用 CUBIC，Meridian 可切换至 BBR。
+          - 内置 NTFS3，不打 ADIOS 补丁，块设备 I/O 调度器沿用原厂默认值。
+          - 网络增强开关为 ${NET}。开启时默认 TCP 拥塞控制为 BBR，默认队列调度器为 FQ（均内置于内核，无需附加模块）。
           - WQ_POWER_EFFICIENT_DEFAULT 开关为 ${OPT_POWER}。休眠前同步、冻结超时和 F2FS 最小 fsync 块数沿用原厂默认值。
           - 原厂编译时间戳: \`${STOCK_TS}\`
           - 建议 BRENE \`uname\` 伪装 release: \`${STOCK_RELEASE}\`
@@ -491,15 +454,15 @@ jobs:
           ## 刷入前检查
           1. 备份当前原厂 \`boot.img\` 与 \`init_boot.img\`。
           2. 若当前为 KernelSU LKM 模式，先将 \`init_boot.img\` 恢复为原厂镜像，避免与 GKI 内置模式冲突。
-          3. 下载本次运行的 \`*-AnyKernel3.zip\`（可直刷）、\`*-BuildInfo\`、\`NoMount-Metamodule-*\`（解压即得可刷的 \`NoMount-<sha>.zip\` 与 \`.sha256\`）、\`Meridian\`（zip 与 sha256）及配套管理器 APK，先在本地运行 \`python scripts/verify_artifacts.py ${VERIFY_FLAGS} --config built.config --check-companion-zip Meridian-v1.2.0.zip\` 质检。
+          3. 下载本次运行的 \`*-AnyKernel3.zip\`（可直刷）、\`*-BuildInfo\`、\`NoMount-Metamodule-*\`（解压即得可刷的 \`NoMount-<sha>.zip\` 与 \`.sha256\`）及配套管理器 APK，先在本地运行 \`python scripts/verify_artifacts.py ${VERIFY_FLAGS} --config built.config\` 质检。
 
           ## 刷入后必做
           1. 更新/安装本次产物中的 \`${ROOT_VARIANT}\` 管理器 APK（版本必须与内核一致）。
           2. 在管理器内刷入 \`NoMount-Metamodule-*\` 解压出的 \`NoMount-<sha>.zip\`（artifact 已是打好包的 zip 与 .sha256，无需再打包）。
           3. 仅安装一个 SUSFS 管理模块（\`BRENE\` 最新版；不要同时安装 \`sidex15/susfs4ksu-module\` 或 \`ReSuSFS\`）。
           4. 在 \`BRENE\` 中填入上述原厂 \`uname\` 伪装值，重启并用小号先行测试。
-          5. 按需安装 \`Meridian\` 中的 \`Meridian-v1.2.0.zip\`（按需启用 ADIOS、BBR 和调整 sync_on_suspend，提供 metrics.sh，不接管内存调优）；体感不佳时在管理器内停用或卸载即可还原。
-          6. 需要调整运行时选项时修改模块配置，编译选项可在 Actions 页面调整后重新运行；内核版本字符串（uname banner）不随任何开关变化。
+          5. 无需安装 Meridian 附加模块（BBR 与 FQ 默认已直接内置于内核，I/O 调度与休眠前同步沿用原厂）。
+          6. 需要调整编译选项时可在 Actions 页面调整后重新运行；内核版本字符串（uname banner）不随任何开关变化。
           EOF
           cat "$GUIDE" >> "$GITHUB_STEP_SUMMARY"
           echo "path=$GUIDE" >> "$GITHUB_OUTPUT"

@@ -92,7 +92,7 @@ on:
       # only k100pm-pipeline.yml turns them on. Every name, type and default is
       # mirrored in prepare.yml, which has to declare and forward them all.
       k100pm_profile:
-        description: "K100 Pro Max only: built-in NTFS3 and stock CUBIC defaults for NET"
+        description: "K100 Pro Max only: built-in NTFS3 and BBR + FQ defaults for NET"
         required: false
         type: boolean
         default: false
@@ -113,11 +113,6 @@ on:
         default: false
       use_trim_sched_debug:
         description: "k100pm-opt: CONFIG_SCHEDSTATS and CONFIG_SCHED_DEBUG off (likely moves struct sched_entity / struct rq, i.e. the ABI CRCs)"
-        required: false
-        type: boolean
-        default: false
-      use_adios:
-        description: "k100pm-opt: apply the ADIOS patch and request CONFIG_MQ_IOSCHED_ADIOS=y (boot default scheduler unchanged)"
         required: false
         type: boolean
         default: false
@@ -522,7 +517,7 @@ jobs:
         #     any other patch set's.
         # Skipped entirely when the profile and all optional knobs are off, i.e. on the upstream path.
         id: k100pm_opt
-        if: inputs.k100pm_profile || inputs.use_oryon_tune || inputs.use_power_opts || inputs.use_trim_debug || inputs.use_trim_sched_debug || inputs.use_adios
+        if: inputs.k100pm_profile || inputs.use_oryon_tune || inputs.use_power_opts || inputs.use_trim_debug || inputs.use_trim_sched_debug
         uses: ./.github/actions/k100pm-opt
         with:
           use_oryon_tune: ${{ inputs.use_oryon_tune }}
@@ -531,7 +526,6 @@ jobs:
           use_trim_sched_debug: ${{ inputs.use_trim_sched_debug }}
           k100pm_profile: ${{ inputs.k100pm_profile }}
           use_net: ${{ contains(inputs.feature_set, 'NET') || inputs.feature_set == 'All' }}
-          use_adios: ${{ inputs.use_adios }}
 
       - name: Clean Kernel Flags
         uses: ./.github/actions/clean-kernel-flags

@@ -130,7 +130,7 @@ runs:
           if [ "${{ inputs.k100pm_profile }}" = true ] && [ -f "$GITHUB_WORKSPACE/built.config" ]; then
             echo "### K100 Pro Max (built.config)"
             echo '~~~text'
-            grep -E '^(# )?CONFIG_(NTFS3_FS|MQ_IOSCHED_(DEFAULT_)?ADIOS|WQ_POWER_EFFICIENT_DEFAULT|SUSPEND_SKIP_SYNC|TCP_CONG_(BBR|CUBIC|BIC|WESTWOOD|HTCP)|DEFAULT_(TCP_CONG|CUBIC|BBR))(=| is not set)' "$GITHUB_WORKSPACE/built.config" || true
+            grep -E '^(# )?CONFIG_(NTFS3_FS|WQ_POWER_EFFICIENT_DEFAULT|SUSPEND_SKIP_SYNC|TCP_CONG_(BBR|CUBIC|BIC|WESTWOOD|HTCP)|DEFAULT_(TCP_CONG|CUBIC|BBR|FQ|NET_SCH)|NET_SCH_(FQ|DEFAULT))(=| is not set)' "$GITHUB_WORKSPACE/built.config" || true
             echo '~~~'
             echo
           fi

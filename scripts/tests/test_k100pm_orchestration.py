@@ -54,7 +54,7 @@ OWNED_EXISTING = [
     ".github/actions/build-kernel/action.yml",
 ]
 
-PIPELINE_DEFAULTS = {"use_power_opts": True, "use_adios": True}
+PIPELINE_DEFAULTS = {"use_power_opts": True}
 FIXED_INPUTS = {
     "k100pm_profile": True,
     "zip_anykernel3": True,
@@ -72,7 +72,7 @@ PROTECTED_SYMBOLS = ("CONFIG_KASAN_HW_TAGS", "CONFIG_INIT_ON_ALLOC_DEFAULT_ON")
 # `${{ inputs.* }}` (script injection) - inputs reach them through `env:`.
 NEW_RUN_STEPS = {
     BUILD_YML: ["Resolve artifact tag", "Package AnyKernel3 as a flashable zip"],
-    PIPELINE_YML: ["Build Meridian module zip"],
+    PIPELINE_YML: [],
 }
 
 
@@ -392,11 +392,11 @@ class TestFragmentPlanning(unittest.TestCase):
         cls.opt = load_opt_module()
 
     def combos(self):
-        return itertools.product((False, True), repeat=4)  # power, trim_debug, trim_sched, adios
+        return itertools.product((False, True), repeat=3)  # power, trim_debug, trim_sched
 
-    def lines(self, power=False, trim_debug=False, trim_sched=False, adios=False):
+    def lines(self, power=False, trim_debug=False, trim_sched=False):
         return self.opt.plan_fragment_lines(
-            power=power, trim_debug=trim_debug, trim_sched=trim_sched, adios=adios
+            power=power, trim_debug=trim_debug, trim_sched=trim_sched
         )
 
     def test_each_switch_maps_to_exact_lines(self):
@@ -416,34 +416,20 @@ class TestFragmentPlanning(unittest.TestCase):
             self.lines(trim_sched=True),
             ["# CONFIG_SCHEDSTATS is not set", "# CONFIG_SCHED_DEBUG is not set"],
         )
-        self.assertEqual(
-            self.lines(adios=True),
-            ["CONFIG_MQ_IOSCHED_ADIOS=y", "# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set"],
-        )
 
     def test_all_off_plans_nothing(self):
         self.assertEqual(self.lines(), [])
 
     def test_all_on_is_the_ordered_union_without_duplicates(self):
-        lines = self.lines(power=True, trim_debug=True, trim_sched=True, adios=True)
-        self.assertEqual(len(lines), 8)
-        self.assertEqual(len(set(lines)), 8)
+        lines = self.lines(power=True, trim_debug=True, trim_sched=True)
+        self.assertEqual(len(lines), 6)
+        self.assertEqual(len(set(lines)), 6)
         self.assertEqual(
             lines,
             self.lines(power=True)
             + self.lines(trim_debug=True)
-            + self.lines(trim_sched=True)
-            + self.lines(adios=True),
+            + self.lines(trim_sched=True),
         )
-
-    def test_adios_always_requests_both_lines(self):
-        for power, trim_debug, trim_sched, adios in self.combos():
-            lines = self.lines(power, trim_debug, trim_sched, adios)
-            has_y = "CONFIG_MQ_IOSCHED_ADIOS=y" in lines
-            has_n = "# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set" in lines
-            with self.subTest(combo=(power, trim_debug, trim_sched, adios)):
-                self.assertEqual(has_y, adios)
-                self.assertEqual(has_n, adios)
 
     def test_no_combination_touches_protected_symbols(self):
         for combo in self.combos():
@@ -507,7 +493,7 @@ class TestFragmentWrite(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(lf(self.dest), "CONFIG_KSU=y\nCONFIG_NTFS3_FS=y\n")
 
-    def test_profile_overrides_only_tcp_defaults_in_real_net_fragment(self):
+    def test_profile_overrides_only_tcp_and_qdisc_defaults_in_real_net_fragment(self):
         shared = REPO_ROOT / ".github/actions/networking-config/networking-config.fragment"
         write_lf(self.dest, lf(shared))
         upstream = fragment_symbols(self.dest)
@@ -515,27 +501,31 @@ class TestFragmentWrite(unittest.TestCase):
         result, _ = self.run_fragment("--net")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(fragment_symbols(self.dest), upstream)
-        result, _ = self.run_fragment("--k100pm", "--net", "--power", "--adios")
+        result, _ = self.run_fragment("--k100pm", "--net", "--power")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         expected = dict(upstream)
-        for key in ("TCP_CONG_BIC", "TCP_CONG_WESTWOOD", "TCP_CONG_HTCP", "DEFAULT_BBR", "MQ_IOSCHED_DEFAULT_ADIOS"):
+        for key in ("TCP_CONG_BIC", "TCP_CONG_WESTWOOD", "TCP_CONG_HTCP", "DEFAULT_CUBIC"):
             expected["CONFIG_" + key] = f"# CONFIG_{key} is not set"
-        for key in ("NTFS3_FS", "DEFAULT_CUBIC", "TCP_CONG_CUBIC", "TCP_CONG_BBR", "WQ_POWER_EFFICIENT_DEFAULT", "MQ_IOSCHED_ADIOS"):
+        for key in (
+            "NTFS3_FS", "DEFAULT_BBR", "TCP_CONG_CUBIC", "TCP_CONG_BBR",
+            "NET_SCH_FQ", "NET_SCH_DEFAULT", "DEFAULT_FQ", "WQ_POWER_EFFICIENT_DEFAULT",
+        ):
             expected["CONFIG_" + key] = f"CONFIG_{key}=y"
-        expected["CONFIG_DEFAULT_TCP_CONG"] = 'CONFIG_DEFAULT_TCP_CONG="cubic"'
+        expected["CONFIG_DEFAULT_TCP_CONG"] = 'CONFIG_DEFAULT_TCP_CONG="bbr"'
+        expected["CONFIG_DEFAULT_NET_SCH"] = 'CONFIG_DEFAULT_NET_SCH="fq"'
         self.assertEqual(fragment_symbols(self.dest), expected)
         self.assertEqual(len(lf(self.dest).splitlines()), len(expected))
 
     def test_rerunning_adds_no_duplicate_lines(self):
-        self.run_fragment("--power", "--adios", output="first.txt")
+        self.run_fragment("--k100pm", "--net", "--power", output="first.txt")
         before = lf(self.dest)
-        result, outputs = self.run_fragment("--power", "--adios", output="second.txt")
+        result, outputs = self.run_fragment("--k100pm", "--net", "--power", output="second.txt")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(lf(self.dest), before)
         self.assertEqual(outputs["changed"], "false")
         self.assertNotIn("CONFIG_SUSPEND_SKIP_SYNC", lf(self.dest))
-        self.assertEqual(lf(self.dest).count("CONFIG_MQ_IOSCHED_ADIOS=y"), 1)
-        self.assertEqual(lf(self.dest).count("# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set"), 1)
+        self.assertEqual(lf(self.dest).count("CONFIG_DEFAULT_FQ=y"), 1)
+        self.assertEqual(lf(self.dest).count('CONFIG_DEFAULT_NET_SCH="fq"'), 1)
 
     def test_all_off_writes_nothing(self):
         write_lf(self.dest, "CONFIG_KSU=y\n")
@@ -547,7 +537,7 @@ class TestFragmentWrite(unittest.TestCase):
 
     def test_protected_symbols_survive_untouched(self):
         write_lf(self.dest, "CONFIG_KASAN_HW_TAGS=y\nCONFIG_INIT_ON_ALLOC_DEFAULT_ON=y\n")
-        flags = ["--power", "--trim-debug", "--trim-sched-debug", "--adios"]
+        flags = ["--power", "--trim-debug", "--trim-sched-debug"]
         result, _ = self.run_fragment(*flags)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         text = lf(self.dest)
@@ -784,136 +774,7 @@ class TestMtuneCli(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
-# patch selection / application
-# --------------------------------------------------------------------------- #
-class TestPatchSelection(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.opt = load_opt_module()
-
-    def test_adios_is_recognised_by_the_four_digit_ad_ios_name_pattern(self):
-        is_adios = self.opt.is_adios_patch
-        self.assertTrue(is_adios("0001-linux6.12.44-ADIOS-3.3.0.patch"))
-        self.assertTrue(is_adios("0002-foo-ADIOS-x.patch"))
-        self.assertFalse(is_adios("reduce_freeze_timeout.patch"))
-        self.assertFalse(is_adios("f2fs_enlarge_min_fsync_blocks.patch"))
-        self.assertFalse(is_adios("silence_irq_cpu_logspam.patch"))
-        self.assertFalse(is_adios("0001-linux6.12.44-adios-3.3.0.patch"))
-        self.assertFalse(is_adios("100-linux6.12.44-ADIOS-3.3.0.patch"))
-        self.assertFalse(is_adios("0001-linux6.12.44-ADIOS-3.3.0.patch.bak"))
-
-
-class TestPatchesCli(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tmp = Path(self._tmp.name)
-        self.kernel = self.tmp / "common"
-        self.patches = self.tmp / "patches"
-        write_lf(self.kernel / "a.txt", "one\ntwo\nthree\n")
-        write_lf(self.kernel / "block" / "Kconfig.iosched", "config MQ_IOSCHED_DEADLINE\n\ttristate\n")
-        make_patch(
-            self.patches / "0002-a.patch",
-            "a/a.txt",
-            "b/a.txt",
-            ["one\n", "two\n", "three\n"],
-            ["one\n", "TWO\n", "three\n"],
-        )
-        make_patch(
-            self.patches / "0003-linux6.12.44-ADIOS-3.3.0.patch",
-            "a/block/Kconfig.iosched",
-            "b/block/Kconfig.iosched",
-            ["config MQ_IOSCHED_DEADLINE\n", "\ttristate\n"],
-            [
-                "config MQ_IOSCHED_ADIOS\n",
-                '\ttristate "Adaptive Deadline I/O Scheduler"\n',
-                "\n",
-                "config MQ_IOSCHED_DEADLINE\n",
-                '\ttristate "Deadline"\n',
-            ],
-        )
-
-    def tearDown(self):
-        self._tmp.cleanup()
-
-    def run_patches(self, *flags, patches_dir=None):
-        out = self.tmp / "out.txt"
-        args = [
-            "patches",
-            "--patches-dir",
-            str(patches_dir or self.patches),
-            "--kernel-dir",
-            str(self.kernel),
-            "--report",
-            str(self.tmp / "report.txt"),
-            *flags,
-        ]
-        result = run_cli(args, env_extra={"GITHUB_OUTPUT": str(out)})
-        return result, read_output_file(out)
-
-    def test_enabled_set_with_no_matching_patch_fails_loudly(self):
-        empty = self.tmp / "empty"
-        empty.mkdir()
-        result, _ = self.run_patches("--adios", patches_dir=empty)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("::error", result.stdout)
-
-    def test_retired_blanket_patch_flag_is_rejected(self):
-        result, _ = self.run_patches("--opt", "--adios")
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("--opt", result.stderr)
-
-    def test_missing_patch_directory_fails_instead_of_being_skipped(self):
-        result, _ = self.run_patches("--adios", patches_dir=self.tmp / "does-not-exist")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("::error", result.stdout)
-
-    @requires_gnu_patch
-    def test_adios_applies_only_the_adios_patch(self):
-        result, outputs = self.run_patches("--adios")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(outputs["applied"], "1")
-        self.assertEqual(outputs["adios_available"], "true")
-        self.assertEqual(lf(self.kernel / "a.txt"), "one\ntwo\nthree\n")
-        self.assertIn("config MQ_IOSCHED_ADIOS", lf(self.kernel / "block" / "Kconfig.iosched"))
-
-    @requires_gnu_patch
-    def test_rerun_reports_already_applied_and_changes_nothing(self):
-        self.run_patches("--adios")
-        snapshot = {p: p.read_bytes() for p in self.kernel.rglob("*") if p.is_file()}
-        result, outputs = self.run_patches("--adios")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(outputs["applied"], "0")
-        self.assertEqual(outputs["already_applied"], "1")
-        self.assertEqual({p: p.read_bytes() for p in self.kernel.rglob("*") if p.is_file()}, snapshot)
-
-    @requires_gnu_patch
-    def test_reject_fails_the_step_and_names_the_patch(self):
-        write_lf(self.kernel / "block" / "Kconfig.iosched", "something else entirely\n")
-        result, outputs = self.run_patches("--adios")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("::error", result.stdout)
-        self.assertIn("0003-linux6.12.44-ADIOS-3.3.0.patch", result.stdout)
-        self.assertEqual(outputs.get("rej_count"), "1")
-        self.assertTrue(list(self.kernel.rglob("*.rej")))
-
-    @requires_gnu_patch
-    def test_adios_without_the_kconfig_symbol_fails(self):
-        broken = self.tmp / "broken-adios"
-        broken.mkdir()
-        make_patch(
-            broken / "0009-linux6.12.44-ADIOS-3.3.0.patch",
-            "a/c.txt",
-            "b/c.txt",
-            [],
-            ["int adios;\n"],
-        )
-        result, _ = self.run_patches("--adios", patches_dir=broken)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("MQ_IOSCHED_ADIOS", result.stdout)
-
-
-# --------------------------------------------------------------------------- #
-# ⑥ artifact_tag, zip_anykernel3, companion
+# ⑥ artifact_tag, zip_anykernel3
 # --------------------------------------------------------------------------- #
 class TestNamesAndArtifacts(unittest.TestCase):
     @classmethod
@@ -1012,23 +873,8 @@ class TestNamesAndArtifacts(unittest.TestCase):
         names = step_names(self.build, "build-gki")
         self.assertLess(names.index("Upload Artifacts"), names.index("Package AnyKernel3 as a flashable zip"))
 
-    def test_companion_job_runs_after_a_successful_build(self):
-        job = self.pipeline["jobs"]["companion-module"]
-        self.assertIn("build-k100pm", job["needs"])
-        self.assertEqual(norm_expr(job["if"]), "success()")
-        build = find_step(job["steps"], "Build Meridian module zip")
-        text = run_text(build)
-        self.assertIn('bash companion/build-companion-zip.sh "$OUTPUT_DIR"', text)
-        self.assertNotIn("${{", text)
-        self.assertIn('--opt --check-companion-zip "$package"', text)
-        self.assertEqual(build["env"]["OUTPUT_DIR"], "${{ runner.temp }}/companion-dist")
-        upload = find_step(job["steps"], "Upload Meridian")
-        self.assertEqual(upload["uses"], "actions/upload-artifact@v7")
-        self.assertEqual(upload["with"]["name"], "Meridian")
-        paths = upload["with"]["path"].split()
-        self.assertTrue(any(p.endswith("/Meridian-v1.2.0.zip") for p in paths), paths)
-        self.assertTrue(any(p.endswith("/Meridian-v1.2.0.zip.sha256") for p in paths), paths)
-        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+    def test_no_companion_job_in_pipeline(self):
+        self.assertNotIn("companion-module", self.pipeline["jobs"])
 
     def test_nomount_is_uploaded_as_the_flashable_zip_and_its_checksum(self):
         steps = steps_of(self.pipeline, "build-nomount-module")
@@ -1049,9 +895,10 @@ class TestNamesAndArtifacts(unittest.TestCase):
         step = find_step(job["steps"], "Generate K100PM post-install and BRENE spoofing guide")
         text = run_text(step)
         self.assertNotIn("${{ inputs.", text)
-        for item in ("k100pm-opt-post-install.md", "NTFS3", "CUBIC", "BBR", "Meridian-v1.2.0.zip",
-                     "metrics.sh", "sync_on_suspend", "--opt", "--config built.config", "--check-companion-zip"):
+        for item in ("k100pm-opt-post-install.md", "NTFS3", "BBR", "FQ", "--opt", "--config built.config"):
             self.assertIn(item, text)
+        self.assertNotIn("--check-companion-zip", text)
+        self.assertNotIn("Meridian-v1.2.0.zip", text)
         self.assertEqual(
             find_step(job["steps"], "Upload post-install guide")["with"]["name"], "K100PM-PostInstall-Guide"
         )

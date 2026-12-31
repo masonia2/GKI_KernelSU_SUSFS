@@ -251,7 +251,7 @@ class K100pmProfileTests(unittest.TestCase):
             "K100PM_OPT_SCRIPT": (actions / "k100pm-opt/k100pm_opt.py").as_posix(),
             "APPEND_FRAGMENT": (GITHUB_DIR / "scripts/append_fragment.py").as_posix(),
             "K100PM_OPT_REPORT": (workspace / "report.txt").as_posix(),
-            "K100PM_PROFILE": "true", "WANT_NET": "true", "WANT_POWER": "true", "WANT_ADIOS": "true",
+            "K100PM_PROFILE": "true", "WANT_NET": "true", "WANT_POWER": "true",
             "WANT_TRIM_DEBUG": "false", "WANT_TRIM_SCHED_DEBUG": "false",
             "GITHUB_OUTPUT": (workspace / "outputs").as_posix(),
             "TEST_PYTHON": pathlib.Path(sys.executable).as_posix(),
