@@ -34,7 +34,7 @@ va = _load()
 
 def config_text(**overrides: str) -> str:
     """A .config that satisfies the stock baseline plus every --opt requirement, then applies overrides."""
-    values = {**va.REQUIRED_ON, **va.OPT_REQUIRED_ON}
+    values = {**va.REQUIRED_ON, **va.OPT_REQUIRED_ON, **va.OPT_NET_ON}
     values.update(overrides)
     lines = []
     for key, val in values.items():
@@ -52,9 +52,9 @@ def run_config(text: str, **kwargs) -> list[str]:
 
 def build_companion_zip(directory: Path, files: dict[str, bytes], module_id: str = va.COMPANION_ID) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
-    module_prop = f"id={module_id}\nname=K100PM-Opt-Companion\nversion=1.0.0\nversionCode=10000\n".encode()
+    module_prop = f"id={module_id}\nname=Meridian\nversion=1.2.0\nversionCode=10200\n".encode()
     payload = {"module.prop": module_prop, **files}
-    zip_path = directory / "K100PM-Opt-Companion-v1.0.0.zip"
+    zip_path = directory / "Meridian-v1.2.0.zip"
     with zipfile.ZipFile(zip_path, "w") as zf:
         for name, data in payload.items():
             zf.writestr(name, data)
@@ -88,7 +88,33 @@ class ConfigGateTests(unittest.TestCase):
         errors = run_config(config_text(CONFIG_WQ_POWER_EFFICIENT_DEFAULT="n", CONFIG_SUSPEND_SKIP_SYNC="n"), opt=True)
         joined = "\n".join(errors)
         self.assertIn("CONFIG_WQ_POWER_EFFICIENT_DEFAULT", joined)
-        self.assertIn("CONFIG_SUSPEND_SKIP_SYNC", joined)
+        self.assertNotIn("CONFIG_SUSPEND_SKIP_SYNC", joined)
+
+    def test_opt_keeps_stock_sync_even_when_power_is_skipped(self):
+        errors = run_config(config_text(CONFIG_SUSPEND_SKIP_SYNC="y"), opt=True, opt_skip=va.OPT_POWER_SYMBOLS)
+        self.assertTrue(any("CONFIG_SUSPEND_SKIP_SYNC" in e for e in errors), errors)
+
+    def test_opt_ntfs_is_independent_of_adios_power_and_net(self):
+        errors = run_config(
+            config_text(CONFIG_NTFS3_FS="m"), opt=True, expect_net=False,
+            opt_skip=va.OPT_POWER_SYMBOLS | va.OPT_ADIOS_SYMBOLS,
+        )
+        self.assertEqual(errors, ["CONFIG_NTFS3_FS: expected y, got m"])
+
+    def test_opt_network_requires_cubic_default_with_bbr_available(self):
+        for key, bad in {
+            "CONFIG_DEFAULT_TCP_CONG": '"bbr"', "CONFIG_DEFAULT_CUBIC": "n", "CONFIG_TCP_CONG_CUBIC": "m",
+            "CONFIG_TCP_CONG_BBR": "n", "CONFIG_DEFAULT_BBR": "y", "CONFIG_TCP_CONG_BIC": "y",
+            "CONFIG_TCP_CONG_WESTWOOD": "m", "CONFIG_TCP_CONG_HTCP": "y", "CONFIG_WIREGUARD": "n",
+            "CONFIG_CIFS": "n", "CONFIG_IP_SET": "n", "CONFIG_IP6_NF_NAT": "n", "CONFIG_NET_SCH_CAKE": "n",
+        }.items():
+            with self.subTest(symbol=key):
+                errors = run_config(config_text(**{key: bad}), opt=True)
+                self.assertTrue(any(key in e for e in errors), errors)
+
+    def test_no_net_skips_opt_network_overrides(self):
+        text = config_text(CONFIG_DEFAULT_TCP_CONG='"bbr"', CONFIG_DEFAULT_BBR="y", CONFIG_TCP_CONG_BIC="m")
+        self.assertEqual(run_config(text, opt=True, expect_net=False), [])
 
     def test_opt_keeps_init_on_alloc(self):
         errors = run_config(config_text(CONFIG_INIT_ON_ALLOC_DEFAULT_ON="n"), opt=True)
@@ -142,6 +168,21 @@ class CompanionZipTests(unittest.TestCase):
 
     def test_valid_zip_passes(self):
         self.assertEqual(run_companion(build_companion_zip(self.dir, self.good)), [])
+
+    def test_metrics_is_required(self):
+        files = {k: v for k, v in self.good.items() if k != "metrics.sh"}
+        self.assertTrue(any("metrics.sh" in e for e in run_companion(build_companion_zip(self.dir, files))))
+
+    def test_no_legacy_memory_controls(self):
+        for key in ("ENABLE_VM", "MGLRU_MIN_TTL_MS"):
+            files = {**self.good, "config.conf": f"{key}=1\n".encode()}
+            self.assertTrue(any("memory controls" in e for e in run_companion(build_companion_zip(self.dir, files))))
+
+    def test_meridian_release_identity(self):
+        files = {**self.good, "module.prop": b"id=k100pm_opt_companion\nname=old\nversion=1.0.0\nversionCode=10000\n"}
+        errors = run_companion(build_companion_zip(self.dir, files))
+        self.assertTrue(any("Meridian" in e for e in errors), errors)
+        self.assertTrue(any("1.2.0" in e for e in errors), errors)
 
     def test_optional_files_are_allowed(self):
         files = {**self.good, "boot-completed.sh": b"#!/system/bin/sh\n", "customize.sh": b"#!/system/bin/sh\n"}
@@ -198,7 +239,7 @@ class ImageAdiosMarkerTests(unittest.TestCase):
 
 class CliTests(unittest.TestCase):
     def _run(self, *argv: str) -> int:
-        return subprocess.run([sys.executable, str(SCRIPT), *argv], capture_output=True, text=True).returncode
+        return subprocess.run([sys.executable, "-X", "utf8", str(SCRIPT), *argv], capture_output=True).returncode
 
     def test_cli_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -209,7 +250,9 @@ class CliTests(unittest.TestCase):
             self.assertEqual(self._run("--config", str(good), "--opt", "--expect-trim-debug"), 0)
             self.assertEqual(self._run("--config", str(bad), "--opt"), 1)
             # Without --opt the optimization symbols are not part of the baseline gate.
-            self.assertEqual(self._run("--config", str(bad)), 0)
+            baseline = Path(tmp) / "baseline.config"
+            baseline.write_text(config_text(CONFIG_DEFAULT_TCP_CONG='"bbr"', CONFIG_MQ_IOSCHED_ADIOS="n"), encoding="utf-8")
+            self.assertEqual(self._run("--config", str(baseline)), 0)
             self.assertEqual(self._run("--config", str(bad), "--opt", "--opt-no-adios"), 0)
 
 

@@ -6,7 +6,7 @@ Combines best-practice positive & negative verification gates:
 - op15-gki-kernel binary & Play Integrity negative guards (no DEVTMPFS / POSIX_MQUEUE / USER_NS / KPM / FANOTIFY)
 - Stock ABI preservation checks (CONFIG_KASAN_HW_TAGS=y, no BBRv3 CRC shift)
 - AnyKernel3 layout & kernel Image banner verification
-- Optimization-branch gates (``--opt``): ADIOS built-in, power options, optional debug trims, companion ZIP
+- Optimization-branch gates (``--opt``): NTFS3, ADIOS, stock CUBIC, power defaults and Meridian ZIP
 """
 
 from __future__ import annotations
@@ -57,20 +57,26 @@ REQUIRED_OFF = [
 OPT_REQUIRED_ON = {
     "CONFIG_MQ_IOSCHED_ADIOS": "y",
     "CONFIG_WQ_POWER_EFFICIENT_DEFAULT": "y",
-    "CONFIG_SUSPEND_SKIP_SYNC": "y",
+    "CONFIG_NTFS3_FS": "y",
     "CONFIG_INIT_ON_ALLOC_DEFAULT_ON": "y",
 }
-OPT_REQUIRED_OFF = ["CONFIG_MQ_IOSCHED_DEFAULT_ADIOS"]
+OPT_REQUIRED_OFF = ["CONFIG_MQ_IOSCHED_DEFAULT_ADIOS", "CONFIG_SUSPEND_SKIP_SYNC"]
+OPT_NET_ON = {
+    "CONFIG_TCP_CONG_CUBIC": "y",
+    "CONFIG_DEFAULT_CUBIC": "y",
+    "CONFIG_DEFAULT_TCP_CONG": '"cubic"',
+}
+OPT_NET_OFF = ["CONFIG_DEFAULT_BBR", "CONFIG_TCP_CONG_BIC", "CONFIG_TCP_CONG_WESTWOOD", "CONFIG_TCP_CONG_HTCP"]
 OPT_ADIOS_SYMBOLS = {"CONFIG_MQ_IOSCHED_ADIOS", "CONFIG_MQ_IOSCHED_DEFAULT_ADIOS"}
-OPT_POWER_SYMBOLS = {"CONFIG_WQ_POWER_EFFICIENT_DEFAULT", "CONFIG_SUSPEND_SKIP_SYNC"}
+OPT_POWER_SYMBOLS = {"CONFIG_WQ_POWER_EFFICIENT_DEFAULT"}
 
 # Optional debug trims; each is asserted only when its --expect-* flag is given.
 TRIM_DEBUG_OFF = ["CONFIG_PM_DEBUG", "CONFIG_PM_ADVANCED_DEBUG", "CONFIG_PM_SLEEP_DEBUG"]
 TRIM_SCHED_DEBUG_OFF = ["CONFIG_SCHEDSTATS", "CONFIG_SCHED_DEBUG"]
 
-# K100PM-Opt-Companion module ZIP: flashable layout, LF-only bytes, stable identity
+# Meridian module ZIP: flashable layout, LF-only bytes, stable identity
 COMPANION_ID = "k100pm_opt_companion"
-COMPANION_REQUIRED = ("module.prop", "config.conf", "post-fs-data.sh", "service.sh", "uninstall.sh")
+COMPANION_REQUIRED = ("module.prop", "config.conf", "post-fs-data.sh", "service.sh", "metrics.sh", "uninstall.sh")
 COMPANION_OPTIONAL = ("README.md", "boot-completed.sh", "customize.sh", "webui.sh", "webroot/index.html")
 
 
@@ -115,7 +121,10 @@ def check_config(
 
     net_only = {"CONFIG_DEFAULT_TCP_CONG", "CONFIG_NET_SCH_CAKE", "CONFIG_IP_SET", "CONFIG_IP6_NF_NAT", "CONFIG_CIFS"}
     print(f"=== .config 正/负向门禁检查: {config_path}{' [opt]' if opt else ''} ===")
-    for key, want in REQUIRED_ON.items():
+    required = REQUIRED_ON.copy()
+    if opt and expect_net:
+        required.update(OPT_NET_ON)
+    for key, want in required.items():
         if not expect_net and key in net_only:
             continue
         _report(key, want, cfg.get(key, "<missing>"), errors)
@@ -126,6 +135,8 @@ def check_config(
             if key not in skip:
                 _report(key, want, cfg.get(key, "<missing>"), errors)
         off += [key for key in OPT_REQUIRED_OFF if key not in skip]
+        if expect_net:
+            off += OPT_NET_OFF
     off += list(extra_off or [])
     for key in off:
         _report(key, "n", cfg.get(key, "n"), errors, negative=True)
@@ -190,7 +201,7 @@ def check_ak3_zip(zip_path: Path) -> list[str]:
 
 
 def check_companion_zip(zip_path: Path) -> list[str]:
-    """Gate the K100PM-Opt-Companion ZIP: flashable layout, LF-only bytes, stable identity."""
+    """Gate the Meridian ZIP: flashable layout, LF-only bytes, stable identity."""
     errors: list[str] = []
     print(f"\n=== 伴侣模块 ZIP 检查: {zip_path} ===")
     with zipfile.ZipFile(zip_path) as zf:
@@ -227,15 +238,22 @@ def check_companion_zip(zip_path: Path) -> list[str]:
             print(f"  [{'PASS' if ok else 'FAIL'}] module.prop id={props.get('id', '<missing>')}（期望 {COMPANION_ID}）")
             if not ok:
                 errors.append(f"companion module id mismatch: expected {COMPANION_ID}, got {props.get('id')}")
-            for key in ("version", "versionCode"):
-                if not props.get(key):
-                    print(f"  [FAIL] module.prop 缺少 {key}")
-                    errors.append(f"companion module.prop missing {key}")
+            for key, expected in (("name", "Meridian"), ("version", "1.2.0")):
+                if props.get(key) != expected:
+                    errors.append(f"companion module.prop {key}: expected {expected}, got {props.get(key)}")
+            if not props.get("versionCode"):
+                errors.append("companion module.prop missing versionCode")
+
+        if "config.conf" in names:
+            config = zf.read("config.conf")
+            if re.search(rb"(?m)^[ \t]*(ENABLE_VM|MGLRU_MIN_TTL_MS)[ \t]*=", config):
+                errors.append("companion config.conf contains obsolete memory controls")
 
     sha_path = zip_path.with_name(zip_path.name + ".sha256")
     if sha_path.exists():
         digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-        recorded = sha_path.read_text(encoding="utf-8", errors="replace").split()[0]
+        fields = sha_path.read_text(encoding="utf-8", errors="replace").split()
+        recorded = fields[0] if fields else "<empty>"
         ok = digest == recorded
         print(f"  [{'PASS' if ok else 'FAIL'}] .sha256 校验")
         if not ok:
@@ -250,12 +268,12 @@ def main() -> int:
     parser.add_argument("--ak3-zip", type=Path, help="待刷入的 AnyKernel3 ZIP 路径")
     parser.add_argument("--expect-timestamp", default="", help="期望的原厂编译时间戳")
     parser.add_argument("--no-net", action="store_true", help="如果本次关闭了 use_net 则跳过网络项检查")
-    parser.add_argument("--opt", action="store_true", help="优化分支门禁：ADIOS 内置、低功耗选项、KASAN/INIT_ON_ALLOC 保留、伴侣 ZIP")
+    parser.add_argument("--opt", action="store_true", help="K100PM 标准门禁，检查 NTFS3、ADIOS、CUBIC、节能与原厂同步默认值")
     parser.add_argument("--expect-trim-debug", action="store_true", help="要求 PM_DEBUG / PM_ADVANCED_DEBUG / PM_SLEEP_DEBUG 已关闭")
     parser.add_argument("--expect-trim-sched-debug", action="store_true", help="要求 SCHEDSTATS / SCHED_DEBUG 已关闭")
     parser.add_argument("--opt-no-adios", action="store_true", help="本次关闭了 use_adios，跳过 ADIOS 相关断言")
-    parser.add_argument("--opt-no-power", action="store_true", help="本次关闭了 use_power_opts，跳过低功耗选项断言")
-    parser.add_argument("--check-companion-zip", type=Path, help="校验 K100PM-Opt-Companion 模块 ZIP")
+    parser.add_argument("--opt-no-power", action="store_true", help="本次关闭了 use_power_opts，跳过工作队列节能断言")
+    parser.add_argument("--check-companion-zip", type=Path, help="校验 Meridian 模块 ZIP")
     args = parser.parse_args()
 
     if not any([args.config, args.image, args.ak3_zip, args.check_companion_zip]):

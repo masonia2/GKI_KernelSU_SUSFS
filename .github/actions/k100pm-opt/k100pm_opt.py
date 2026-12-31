@@ -37,10 +37,18 @@ from pathlib import Path
 # --------------------------------------------------------------------------- #
 # Kconfig
 # --------------------------------------------------------------------------- #
-POWER_LINES = (
-    "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y",
-    "CONFIG_SUSPEND_SKIP_SYNC=y",
+# Applied after networking-config. append_fragment replaces only these keys.
+K100PM_NET_LINES = (
+    "CONFIG_TCP_CONG_CUBIC=y",
+    "CONFIG_TCP_CONG_BBR=y",
+    "# CONFIG_TCP_CONG_BIC is not set",
+    "# CONFIG_TCP_CONG_WESTWOOD is not set",
+    "# CONFIG_TCP_CONG_HTCP is not set",
+    "# CONFIG_DEFAULT_BBR is not set",
+    "CONFIG_DEFAULT_CUBIC=y",
+    'CONFIG_DEFAULT_TCP_CONG="cubic"',
 )
+POWER_LINES = ("CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y",)
 TRIM_DEBUG_LINES = (
     "# CONFIG_PM_DEBUG is not set",
     "# CONFIG_PM_ADVANCED_DEBUG is not set",
@@ -59,6 +67,7 @@ ADIOS_LINES = (
 PROTECTED_SYMBOLS = (
     "CONFIG_KASAN_HW_TAGS",
     "CONFIG_INIT_ON_ALLOC_DEFAULT_ON",
+    "CONFIG_SUSPEND_SKIP_SYNC",
 )
 
 KCONFIG_DECLARES = re.compile(r"^[ \t]*(?:menu)?config[ \t]+(?P<symbol>[A-Za-z0-9_]+)", re.M)
@@ -182,9 +191,15 @@ def load_append_fragment(script: Path):
 # --------------------------------------------------------------------------- #
 # Kconfig fragment
 # --------------------------------------------------------------------------- #
-def plan_fragment_lines(power: bool, trim_debug: bool, trim_sched: bool, adios: bool) -> list:
+def plan_fragment_lines(
+    power: bool, trim_debug: bool, trim_sched: bool, adios: bool, *, k100pm: bool = False, net: bool = False
+) -> list:
     """The exact fragment lines for a switch combination, in a fixed order."""
     lines: list = []
+    if k100pm:
+        lines.append("CONFIG_NTFS3_FS=y")
+        if net:
+            lines += K100PM_NET_LINES
     if power:
         lines += POWER_LINES
     if trim_debug:
@@ -226,7 +241,9 @@ def write_fragment(dest: Path, lines: list, append_script: Path, label: str = "k
 
 
 def cmd_fragment(args) -> int:
-    lines = plan_fragment_lines(args.power, args.trim_debug, args.trim_sched_debug, args.adios)
+    lines = plan_fragment_lines(
+        args.power, args.trim_debug, args.trim_sched_debug, args.adios, k100pm=args.k100pm, net=args.net
+    )
     dest = Path(args.dest)
     try:
         changed = write_fragment(dest, lines, Path(args.append_script))
@@ -251,14 +268,6 @@ def cmd_fragment(args) -> int:
 # --------------------------------------------------------------------------- #
 def is_adios_patch(name: str) -> bool:
     return ADIOS_PATCH_NAME.fullmatch(name) is not None
-
-
-def select_patches(names: list) -> tuple:
-    """(opt, adios): the *.patch files of each set, each sorted by file name."""
-    patches = sorted(name for name in names if name.endswith(".patch"))
-    opt = [name for name in patches if not is_adios_patch(name)]
-    adios = [name for name in patches if is_adios_patch(name)]
-    return opt, adios
 
 
 def find_rejects(kernel_dir: Path) -> set:
@@ -315,55 +324,41 @@ def cmd_patches(args) -> int:
 
     if not patches_dir.is_dir():
         return fail(f"patch directory not found: {patches_dir}")
-    opt, adios = select_patches([entry.name for entry in patches_dir.iterdir() if entry.is_file()])
-    queue: list = []
-    if args.opt:
-        if not opt:
-            return fail(f"use_opt_patches is on but {patches_dir} holds no *.patch outside the ADIOS set")
-        queue += [("opt", name) for name in opt]
-    if args.adios:
-        if not adios:
-            return fail(
-                f"use_adios is on but no file in {patches_dir} matches [0-9][0-9][0-9][0-9]-*-ADIOS-*.patch"
-            )
-        queue += [("adios", name) for name in adios]
+    queue = sorted(entry for entry in patches_dir.iterdir() if entry.is_file() and is_adios_patch(entry.name))
+    if not queue:
+        return fail(f"use_adios is on but no ADIOS patch was found in {patches_dir}")
 
     before = find_rejects(kernel_dir)
     applied = already = failed = 0
-    for kind, name in queue:
-        status, output = apply_one(kernel_dir, patches_dir / name)
+    for patch_file in queue:
+        name = patch_file.name
+        status, output = apply_one(kernel_dir, patch_file.resolve())
         sys.stdout.write(output)
         if status == "applied":
             applied += 1
             print(f"[+] applied {name}")
-            summary.append(f"applied       {name} ({kind})")
+            summary.append(f"applied       {name} (adios)")
         elif status == "already":
             already += 1
             print(f"[=] already present: {name}")
-            summary.append(f"already there {name} ({kind})")
+            summary.append(f"already there {name} (adios)")
         else:
             failed += 1
             github_log("error", f"patch did not apply cleanly: {name}")
-            summary.append(f"REJECTED      {name} ({kind})")
+            summary.append(f"REJECTED      {name} (adios)")
     new_rejects = sorted(find_rejects(kernel_dir) - before)
     for reject in new_rejects:
         summary.append(f"reject        {reject.relative_to(kernel_dir)}")
 
-    adios_available = False
-    if args.adios:
-        if kconfig_declares(kernel_dir, ADIOS_SYMBOL):
-            adios_available = True
-        else:
-            failed += 1
-            github_log(
-                "error",
-                f"the ADIOS patch left no `config {ADIOS_SYMBOL}` under block/ - CONFIG_{ADIOS_SYMBOL}=y could not be honoured",
-            )
-            summary.append(f"ERROR: config {ADIOS_SYMBOL} is not declared under block/")
-        summary.append(
-            f"note: config {ADIOS_DEFAULT_SYMBOL} "
-            + ("declared" if kconfig_declares(kernel_dir, ADIOS_DEFAULT_SYMBOL) else "not declared (absent = off)")
-        )
+    adios_available = kconfig_declares(kernel_dir, ADIOS_SYMBOL)
+    if not adios_available:
+        failed += 1
+        github_log("error", f"the ADIOS patch left no `config {ADIOS_SYMBOL}` under block/")
+        summary.append(f"ERROR: config {ADIOS_SYMBOL} is not declared under block/")
+    summary.append(
+        f"note: config {ADIOS_DEFAULT_SYMBOL} "
+        + ("declared" if kconfig_declares(kernel_dir, ADIOS_DEFAULT_SYMBOL) else "not declared (absent = off)")
+    )
 
     emit("applied", applied)
     emit("already_applied", already)
@@ -572,7 +567,9 @@ def build_parser() -> argparse.ArgumentParser:
     fragment.add_argument("--dest", required=True, help="the shared wild_defconfig.fragment")
     fragment.add_argument("--append-script", required=True, help="path to append_fragment.py")
     fragment.add_argument("--report", default=None, help="file to append a report section to")
-    fragment.add_argument("--power", action="store_true", help="workqueue power-efficient + suspend skip sync")
+    fragment.add_argument("--k100pm", action="store_true", help="build NTFS3 into the K100 Pro Max kernel")
+    fragment.add_argument("--net", action="store_true", help="keep stock CUBIC for the K100 Pro Max NET build")
+    fragment.add_argument("--power", action="store_true", help="power-efficient workqueues")
     fragment.add_argument("--trim-debug", action="store_true", help="PM_DEBUG / PM_ADVANCED_DEBUG / PM_SLEEP_DEBUG off")
     fragment.add_argument("--trim-sched-debug", action="store_true", help="SCHEDSTATS / SCHED_DEBUG off")
     fragment.add_argument("--adios", action="store_true", help="CONFIG_MQ_IOSCHED_ADIOS=y, not the boot default")
@@ -582,8 +579,7 @@ def build_parser() -> argparse.ArgumentParser:
     patches.add_argument("--patches-dir", required=True, help=".github/patches/k100pm-opt")
     patches.add_argument("--kernel-dir", required=True, help="the kernel checkout (kernel/common)")
     patches.add_argument("--report", default=None, help="file to append a report section to")
-    patches.add_argument("--opt", action="store_true", help="apply every *.patch except the ADIOS patch")
-    patches.add_argument("--adios", action="store_true", help="apply only [0-9][0-9][0-9][0-9]-*-ADIOS-*.patch")
+    patches.add_argument("--adios", action="store_true", required=True, help="apply only [0-9][0-9][0-9][0-9]-*-ADIOS-*.patch")
     patches.set_defaults(handler=cmd_patches)
 
     mtune = commands.add_parser("mtune", help="probe clang for -mtune=oryon-1 and inject it")

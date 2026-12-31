@@ -1,7 +1,7 @@
 # Third-Party Notices — GKI_KernelSU_SUSFS
 
 > [!NOTE]
-> This file lists third-party code fetched during CI and included in the build's output zip(s). None of it is vendored in this repo — each dependency is pulled fresh at build time and retains its own original license.
+> This file lists third-party code fetched during CI and included in the build's output zip(s). The table below covers build-time dependencies. Embedded assets are listed separately.
 
 | Component | Upstream | License |
 |-----------|----------|---------|
@@ -29,3 +29,10 @@
 
 > [!IMPORTANT]
 > If we have used your code and not credited you correctly, or have listed the wrong license, please let us know — open an issue or reach out and we'll fix it promptly. No omission is intentional; we want to credit everyone properly.
+
+
+## Embedded assets
+
+- The Meridian module embeds selected HTML, CSS, navigation and switch behavior from [Miuix Web](https://github.com/peacegm365/miuix-web/tree/d71ace7c98e71413c4cd174be1ec29523dfbda90), an unofficial web port based on compose-miuix-ui/miuix. The page layout and component selection were adapted for this offline module. Apache-2.0 text is included in webroot/index.html.
+- Earlier UI work referenced [Modules-Updater](https://github.com/Analytical-CN/Modules-Updater). The MIT notice is retained in the page.
+- [ADIOS patch provenance and checksum](.github/patches/k100pm-opt/README.md).

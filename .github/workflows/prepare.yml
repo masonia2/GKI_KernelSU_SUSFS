@@ -96,13 +96,18 @@ on:
       # them. main.yml does not pass any of them, so they resolve to these
       # no-op defaults and the upstream build is unchanged. Names, types and
       # defaults must stay identical to build.yml.
+      k100pm_profile:
+        description: "K100 Pro Max only: built-in NTFS3 and stock CUBIC defaults for NET"
+        required: false
+        type: boolean
+        default: false
       use_oryon_tune:
         description: "k100pm-opt: inject -mtune=oryon-1 when the build's clang honours it (probed first; otherwise skipped with a warning)"
         required: false
         type: boolean
         default: false
       use_power_opts:
-        description: "k100pm-opt: CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y and CONFIG_SUSPEND_SKIP_SYNC=y"
+        description: "k100pm-opt: CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y (keep stock sync_on_suspend)"
         required: false
         type: boolean
         default: false
@@ -113,11 +118,6 @@ on:
         default: false
       use_trim_sched_debug:
         description: "k100pm-opt: CONFIG_SCHEDSTATS and CONFIG_SCHED_DEBUG off (likely moves struct sched_entity / struct rq, i.e. the ABI CRCs)"
-        required: false
-        type: boolean
-        default: false
-      use_opt_patches:
-        description: "k100pm-opt: apply .github/patches/k100pm-opt/*.patch except the ADIOS patch"
         required: false
         type: boolean
         default: false
@@ -403,7 +403,7 @@ jobs:
       use_power_opts: ${{ inputs.use_power_opts }}
       use_trim_debug: ${{ inputs.use_trim_debug }}
       use_trim_sched_debug: ${{ inputs.use_trim_sched_debug }}
-      use_opt_patches: ${{ inputs.use_opt_patches }}
+      k100pm_profile: ${{ inputs.k100pm_profile }}
       use_adios: ${{ inputs.use_adios }}
       zip_anykernel3: ${{ inputs.zip_anykernel3 }}
       artifact_tag: ${{ inputs.artifact_tag }}

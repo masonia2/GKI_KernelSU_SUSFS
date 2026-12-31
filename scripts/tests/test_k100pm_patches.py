@@ -40,6 +40,9 @@ def patch_names() -> list[str]:
 
 
 class TestK100pmPatches(unittest.TestCase):
+    def test_only_adios_is_vendored(self):
+        self.assertEqual(patch_names(), ["0001-linux6.12.44-ADIOS-3.3.0.patch"])
+
     def test_sha256sums_match_every_other_file(self):
         raw = (PATCH_DIR / SUMS_NAME).read_bytes()
         self.assertNotIn(b"\r", raw)

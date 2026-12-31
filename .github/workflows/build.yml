@@ -91,13 +91,18 @@ on:
       # never passes any of them, so that path builds exactly as it did before;
       # only k100pm-pipeline.yml turns them on. Every name, type and default is
       # mirrored in prepare.yml, which has to declare and forward them all.
+      k100pm_profile:
+        description: "K100 Pro Max only: built-in NTFS3 and stock CUBIC defaults for NET"
+        required: false
+        type: boolean
+        default: false
       use_oryon_tune:
         description: "k100pm-opt: inject -mtune=oryon-1 when the build's clang honours it (probed first; otherwise skipped with a warning)"
         required: false
         type: boolean
         default: false
       use_power_opts:
-        description: "k100pm-opt: CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y and CONFIG_SUSPEND_SKIP_SYNC=y"
+        description: "k100pm-opt: CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y (keep stock sync_on_suspend)"
         required: false
         type: boolean
         default: false
@@ -108,11 +113,6 @@ on:
         default: false
       use_trim_sched_debug:
         description: "k100pm-opt: CONFIG_SCHEDSTATS and CONFIG_SCHED_DEBUG off (likely moves struct sched_entity / struct rq, i.e. the ABI CRCs)"
-        required: false
-        type: boolean
-        default: false
-      use_opt_patches:
-        description: "k100pm-opt: apply .github/patches/k100pm-opt/*.patch except the ADIOS patch"
         required: false
         type: boolean
         default: false
@@ -520,16 +520,17 @@ jobs:
         #   * it runs before "Scan and collect patch rejects", so a rejected
         #     hunk is counted by REJ_COUNT and shipped in *-Rejects exactly like
         #     any other patch set's.
-        # Skipped entirely when all six knobs are off, i.e. on the upstream path.
+        # Skipped entirely when the profile and all optional knobs are off, i.e. on the upstream path.
         id: k100pm_opt
-        if: inputs.use_oryon_tune || inputs.use_power_opts || inputs.use_trim_debug || inputs.use_trim_sched_debug || inputs.use_opt_patches || inputs.use_adios
+        if: inputs.k100pm_profile || inputs.use_oryon_tune || inputs.use_power_opts || inputs.use_trim_debug || inputs.use_trim_sched_debug || inputs.use_adios
         uses: ./.github/actions/k100pm-opt
         with:
           use_oryon_tune: ${{ inputs.use_oryon_tune }}
           use_power_opts: ${{ inputs.use_power_opts }}
           use_trim_debug: ${{ inputs.use_trim_debug }}
           use_trim_sched_debug: ${{ inputs.use_trim_sched_debug }}
-          use_opt_patches: ${{ inputs.use_opt_patches }}
+          k100pm_profile: ${{ inputs.k100pm_profile }}
+          use_net: ${{ contains(inputs.feature_set, 'NET') || inputs.feature_set == 'All' }}
           use_adios: ${{ inputs.use_adios }}
 
       - name: Clean Kernel Flags
@@ -590,6 +591,7 @@ jobs:
         if: always()
         uses: ./.github/actions/build-summary
         with:
+          k100pm_profile: ${{ inputs.k100pm_profile }}
           job_status: ${{ job.status }}
           file_name: ${{ steps.names.outputs.file_name }}
           kernel_version: ${{ inputs.kernel_version }}

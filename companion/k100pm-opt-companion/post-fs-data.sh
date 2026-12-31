@@ -1,222 +1,344 @@
 #!/system/bin/sh
-# =============================================================================
-# K100PM-Opt-Companion —— KernelSU post-fs-data 阶段脚本（同时是共享函数库）
-#
-# 这个阶段由 init 阻塞等待（上限 10 秒），所以主流程只做"一次性、零等待"的写入：
-# 不循环、不 sleep、不启动后台进程，也不调用 setprop（会让开机死锁）。
-#
-# service.sh 与 webui.sh 会以 K100PM_LIB_ONLY=1 source 本文件：只加载配置与函数、
-# 不执行主流程，三个入口因此共用同一份节点读写与调优逻辑。
-# =============================================================================
-
+# 早期启动、服务、WebUI 和卸载共用。/dev 随重启清空，不跨启动猜测原值。
 MODDIR=${0%/*}
 [ -d "$MODDIR" ] || MODDIR=.
-K100PM_STAGE=${K100PM_STAGE:-post-fs-data}
-
-# 节点根前缀。真机上为空，直接访问 /proc、/sys、/dev；
-# 单元测试把 K100PM_TEST_ROOT 指向假根目录，脚本里所有节点路径都写成 "$R/..."。
 R=${K100PM_TEST_ROOT:-}
-
-log() {
-    printf '[K100PM-Opt][%s] %s\n' "$K100PM_STAGE" "$*"
-}
-
-is_on() { [ "$1" = "1" ]; }
-
-# is_uint <值>：是否为非负整数（用来挡住配置里的手误）
-is_uint() {
-    case "$1" in ''|*[!0-9]*) return 1 ;; esac
-    return 0
-}
-
-# list_has <内容> <词>：空格分隔的列表是否含该词；sysfs 里当前选中的项会写成 [词]
-list_has() {
-    case " $1 " in
-        *" $2 "*|*"[$2]"*) return 0 ;;
-    esac
-    return 1
-}
-
-# ------------------------------ 节点读写工具 --------------------------------
-# has_node <路径>：节点是否存在
-has_node() { [ -e "$R$1" ]; }
-
-# read_node <路径>：把单行节点读入 _rn_val（去掉换行）。读不到或内容为空返回非 0。
-read_node() {
-    _rn_val=
-    [ -r "$R$1" ] || return 1
-    IFS= read -r _rn_val < "$R$1" || [ -n "$_rn_val" ]
-}
-
-# write_node <路径> <值> <日志名>：先确认节点存在且可写，再写入；失败只记日志不中断。
-write_node() {
-    if [ ! -e "$R$1" ]; then
-        log "跳过 $3：节点不存在"
-        return 1
-    fi
-    if [ ! -w "$R$1" ]; then
-        log "跳过 $3：节点不可写"
-        return 1
-    fi
-    if printf '%s\n' "$2" 2>/dev/null > "$R$1"; then
-        log "已写入 $3 = $2"
-        return 0
-    fi
-    log "写入 $3 失败，已忽略"
-    return 1
-}
-
-# ensure_node <路径> <值> <日志名>：当前值已经相同就不重复写
-ensure_node() {
-    if read_node "$1" && [ "$_rn_val" = "$2" ]; then
-        return 0
-    fi
-    write_node "$1" "$2" "$3"
-}
-
-# ------------------------------- 加载用户配置 -------------------------------
-if [ -z "${K100PM_CONFIG_LOADED:-}" ]; then
-    if [ -r "$MODDIR/config.conf" ]; then
-        . "$MODDIR/config.conf"
-        K100PM_CONFIG_LOADED=1
-    else
-        log "找不到 config.conf，本模块不做任何调优"
-    fi
+if [ "${K100PM_TEST_ROOT+x}" = x ]; then
+    [ -n "$R" ] && [ -d "$R" ] || exit 1
+    R=$(CDPATH= cd -P -- "$R" && pwd -P) || exit 1
+    case $R in ""|/|[A-Za-z]:/) exit 1 ;; esac
 fi
+CONFIG=$MODDIR/config.conf
+STATE=$R/dev/.k100pm_opt_companion
+KEYS="ENABLE_NET ENABLE_ADIOS SYNC_ON_SUSPEND"
 
-# ------------------------------- 网络调优 -----------------------------------
-# TCP 拥塞控制与 sysctl（fq 队列要等网卡出现，在 service 阶段和 WebUI 里处理）
-net_apply_sysctl() {
-    is_on "$ENABLE_NET" || return 0
-    if read_node /proc/sys/net/ipv4/tcp_available_congestion_control &&
-        list_has "$_rn_val" bbr; then
-        ensure_node /proc/sys/net/ipv4/tcp_congestion_control bbr net.ipv4.tcp_congestion_control
-    else
-        log "跳过 net.ipv4.tcp_congestion_control：内核可用算法里没有 bbr"
-    fi
-    ensure_node /proc/sys/net/ipv4/tcp_slow_start_after_idle 0 net.ipv4.tcp_slow_start_after_idle
-    ensure_node /proc/sys/net/ipv4/tcp_notsent_lowat 131072 net.ipv4.tcp_notsent_lowat
+valid_key() {
+    case $1 in ENABLE_NET|ENABLE_ADIOS|SYNC_ON_SUSPEND) return 0 ;; *) return 1 ;; esac
 }
 
-# ------------------------------ 内存 / MGLRU --------------------------------
-vm_apply_sysctl() {
-    is_on "$ENABLE_VM" || return 0
-    ensure_node /proc/sys/vm/watermark_boost_factor 0 vm.watermark_boost_factor
-    ensure_node /proc/sys/vm/vfs_cache_pressure 50 vm.vfs_cache_pressure
-    ensure_node /proc/sys/vm/page-cluster 0 vm.page-cluster
-    if is_uint "$MGLRU_MIN_TTL_MS"; then
-        ensure_node /sys/kernel/mm/lru_gen/min_ttl_ms "$MGLRU_MIN_TTL_MS" lru_gen.min_ttl_ms
-    else
-        log "跳过 lru_gen.min_ttl_ms：MGLRU_MIN_TTL_MS 不是非负整数"
-    fi
-}
-
-# ------------------------------- I/O 调度器 ---------------------------------
-# 给 sd* 物理盘切 adios。名称含 loop、zram、ram 的设备，以及候选里没有 adios 的盘都不碰。
-adios_apply() {
-    is_on "$ENABLE_ADIOS" || return 0
-    for _ad_path in "$R"/sys/block/sd*/queue/scheduler; do
-        [ -f "$_ad_path" ] || continue        # 没有 sd* 设备时通配符原样保留
-        _ad_dev=${_ad_path#"$R"/sys/block/}
-        _ad_dev=${_ad_dev%%/*}
-        case "$_ad_dev" in *loop*|*zram*|*ram*) continue ;; esac
-        read_node "/sys/block/$_ad_dev/queue/scheduler" || continue
-        case "$_rn_val" in *"[adios]"*) continue ;; esac
-        if ! list_has "$_rn_val" adios; then
-            log "跳过 $_ad_dev：候选 I/O 调度器里没有 adios"
-            continue
-        fi
-        write_node "/sys/block/$_ad_dev/queue/scheduler" adios "$_ad_dev 的 I/O 调度器"
-    done
-}
-
-# ----------------------------- 运行时功耗开关 -------------------------------
-power_apply() {
-    case "$WQ_POWER_EFFICIENT" in
-        0|1) ensure_node /sys/module/workqueue/parameters/power_efficient "$WQ_POWER_EFFICIENT" workqueue/power_efficient ;;
-        *) log "跳过 workqueue/power_efficient：WQ_POWER_EFFICIENT 取值无效" ;;
-    esac
-    case "$SYNC_ON_SUSPEND" in
-        0|1) ensure_node /sys/power/sync_on_suspend "$SYNC_ON_SUSPEND" power/sync_on_suspend ;;
-        *) log "跳过 power/sync_on_suspend：SYNC_ON_SUSPEND 取值无效" ;;
-    esac
-}
-
-# ------------------------------ 一次性调优总入口 -----------------------------
-# post-fs-data 阶段先写一遍；service 阶段与 WebUI 的 apply 再"确认"一遍
-# （值正确就不会重复写）。不含 fq，fq 由 net_apply_fq 单独处理。
-k100pm_apply_oneshot() {
-    power_apply          # 先写：只对之后创建的工作队列生效
-    net_apply_sysctl
-    vm_apply_sysctl
-    adios_apply
-}
-
-# -------------------------- fq 与后台任务的共用函数 --------------------------
-# loop_should_continue：后台任务每次醒来先自检，遇到这些情况就退出：
-#   模块被停用或被标记卸载、模块目录已不存在、
-#   或启动标记已被更新一次的 service.sh 改写（例如"软重启"之后）。
-loop_should_continue() {
-    [ -d "$MODDIR" ] || return 1
-    [ -e "$MODDIR/disable" ] && return 1
-    [ -e "$MODDIR/remove" ] && return 1
-    if read_node /dev/.k100pm_opt_companion_runid && [ -n "$_rn_val" ]; then
-        [ "$_rn_val" = "$$" ]
-        return $?
-    fi
-    return 0
-}
-
-# net_apply_fq_needed：当前是否应该处理 fq（开关打开且系统里有 tc）
-net_fq_enabled() {
-    is_on "$ENABLE_NET" && command -v tc >/dev/null 2>&1
-}
-
-# net_target_ifaces：把当前存在的目标接口（wlan0、rmnet_data*）收进 net_targets。
-# 接口随 Wi-Fi 开关、数据网络连接出现和消失，所以每次都重新枚举。
-net_target_ifaces() {
-    net_targets=
-    for _nt_dir in "$R"/sys/class/net/*; do
-        [ -e "$_nt_dir" ] || continue
-        _nt_name=${_nt_dir##*/}
-        case "$_nt_name" in
-            wlan0|rmnet_data*) net_targets="$net_targets $_nt_name" ;;
+load_config() {
+    [ -f "$CONFIG" ] && [ -r "$CONFIG" ] || return 1
+    ENABLE_NET=1
+    ENABLE_ADIOS=1
+    SYNC_ON_SUSPEND=0
+    cr=$(printf '\r')
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%"$cr"}
+        case $line in
+            ENABLE_NET=[01]) ENABLE_NET=${line#*=} ;;
+            ENABLE_ADIOS=[01]) ENABLE_ADIOS=${line#*=} ;;
+            SYNC_ON_SUSPEND=[01]) SYNC_ON_SUSPEND=${line#*=} ;;
         esac
-    done
+    done < "$CONFIG"
 }
 
-# net_if_is_fq <接口>：该接口的根队列已经是 fq
-# 不用 "tc qdisc show dev <if> root"：Android 自带 /system/bin/tc 的 show 不支持 root 参数。
-net_if_is_fq() {
-    _nf_out=$(tc qdisc show dev "$1" 2>/dev/null) || return 1
-    [ -n "$_nf_out" ] || return 1
-    printf '%s\n' "$_nf_out" | grep -Eq '^qdisc +fq +[^ ]+ +root( |$)'
+skip() { printf '跳过 %s\n' "$*"; }
+fail() { printf '%s失败\n' "$*"; failed=1; }
+
+read_node() {
+    value=
+    [ -r "$1" ] && [ -f "$1" ] || return 1
+    IFS= read -r value < "$1" || [ -n "$value" ] || return 1
+    [ -n "$value" ]
 }
 
-# net_apply_fq：根队列不是 fq 才重设。失败只对每个接口记一次日志，避免巡检刷屏。
-net_apply_fq() {
-    for _nf_if in $net_targets; do
-        net_if_is_fq "$_nf_if" && continue
-        if tc qdisc replace dev "$_nf_if" root fq 2>/dev/null; then
-            log "已把 $_nf_if 的根队列设为 fq"
-            continue
+scheduler_value() {
+    case "$value" in
+        *'['*']'*)
+            value=${value#*\[}
+            value=${value%%\]*}
+            ;;
+        *) [ -n "$R" ] || return 1 ;; # 假根里的普通文件写后只保留选中值
+    esac
+    case "$value" in ''|*[!a-zA-Z0-9_-]*) return 1 ;; esac
+}
+
+read_setting() {
+    read_node "$1" || return 1
+    raw=$value
+    case $1 in */scheduler) scheduler_value || return 1 ;; esac
+    valid_setting "$1" "$value"
+}
+
+valid_setting() {
+    case $1 in
+        */sync_on_suspend|*/tcp_slow_start_after_idle)
+            case $2 in 0|1) ;; *) return 1 ;; esac ;;
+        */tcp_notsent_lowat)
+            case $2 in -1) ;; ''|*[!0-9]*) return 1 ;; esac ;;
+        */tcp_congestion_control|*/scheduler)
+            case $2 in ''|*[!a-zA-Z0-9_-]*) return 1 ;; esac ;;
+    esac
+}
+
+# 写前留存原值，重复应用不覆盖首次快照。外部接管后直到关闭都不再写。
+# 参数为节点、状态名、目标值（空表示释放）、可选的候选列表。
+setting() {
+    path=$1
+    name=$2
+    target=$3
+    record=$STATE/$name
+    if [ ! -f "$record" ] && [ -z "$target" ]; then return; fi
+    if ! read_setting "$path"; then
+        if [ -e "$path" ]; then fail "$name 读取"; else skip "$name（节点缺失）"; fi
+        return
+    fi
+    current=$value
+    if [ -f "$record" ]; then
+        if ! read -r original applied < "$record"; then fail "$name 状态读取"; return; fi
+        if [ "$original" != external ] && ! valid_setting "$path" "$original"; then
+            fail "$name 原值校验"
+            return
         fi
-        case " $net_failed " in
-            *" $_nf_if "*) ;;
-            *) log "给 $_nf_if 设置 fq 失败，已忽略"; net_failed="$net_failed $_nf_if" ;;
+        if [ "$current" != "$applied" ]; then
+            if [ -z "$target" ]; then
+                rm -f "$record"
+            else
+                printf '%s\n' external > "$record" || fail "$name 状态更新"
+            fi
+            skip "$name（外部已更改）"
+            return
+        fi
+        [ "$target" != "$current" ] || return 0
+        # 只有同步开关可从一个布尔值直接切回另一个值。
+        target=$original
+        restoring=1
+    else
+        [ "$current" != "$target" ] || return 0
+        case $path in
+            */scheduler) candidates=$raw ;;
+            *) candidates=${4:-} ;;
         esac
+        case $target in
+            bbr|adios)
+                case " $candidates " in
+                    *" $target "*) ;;
+                    *) skip "$name（不支持 $target）"; return ;;
+                esac ;;
+        esac
+        restoring=0
+    fi
+
+    if [ ! -w "$path" ]; then fail "$name 写入"; return; fi
+    if [ "$restoring" = 0 ]; then
+        if ! printf '%s %s\n' "$current" "$target" > "$record"; then
+            rm -f "$record"
+            fail "$name 原值保存"
+            return
+        fi
+    fi
+    # 写前再次比较，避免在保存快照期间覆盖刚发生的外部改动。
+    if ! read_setting "$path" || [ "$value" != "$current" ]; then
+        printf '%s\n' external > "$record" || fail "$name 状态更新"
+        skip "$name（节点已变化）"
+        return
+    fi
+    if ! printf '%s\n' "$target" 2>/dev/null > "$path"; then
+        [ "$restoring" = 1 ] || rm -f "$record"
+        fail "$name 写入"
+    elif ! read_setting "$path" || [ "$value" != "$target" ]; then
+        fail "$name 回读"
+    elif [ "$restoring" = 1 ]; then
+        rm -f "$record" || fail "$name 状态清理"
+    fi
+}
+
+tcp_settings() {
+    ipv4=$R/proc/sys/net/ipv4
+    cc= idle= lowat= available=
+    if [ "$ENABLE_NET" = 1 ]; then
+        cc=bbr idle=0 lowat=131072
+        if read_node "$ipv4/tcp_available_congestion_control"; then available=$value; fi
+    fi
+    setting "$ipv4/tcp_congestion_control" tcp_congestion_control "$cc" "$available"
+    setting "$ipv4/tcp_slow_start_after_idle" tcp_slow_start_after_idle "$idle"
+    setting "$ipv4/tcp_notsent_lowat" tcp_notsent_lowat "$lowat"
+}
+
+disks() {
+    disk_found=0
+    for disk_dir in "$R"/sys/block/sd*; do
+        [ -f "$disk_dir/queue/scheduler" ] || continue
+        disk=${disk_dir##*/}
+        case $disk in *loop*|*zram*|*ram*|*[!a-zA-Z0-9_-]*) continue ;; esac
+        disk_found=1
+        "$1" "$disk_dir/queue/scheduler" "$disk"
     done
+    if [ "$1" = disk_setting ] && [ "$ENABLE_ADIOS" = 1 ] && [ "$disk_found" = 0 ]; then
+        skip 'adios（无可用磁盘）'
+    fi
 }
 
-# net_apply_fq_now：枚举当前存在的目标接口并设 fq（调用方已确认 net_fq_enabled）
-net_apply_fq_now() {
-    net_target_ifaces
-    net_apply_fq
+disk_setting() {
+    desired=
+    [ "$ENABLE_ADIOS" = 1 ] && desired=adios
+    setting "$1" "$2" "$desired"
 }
 
-# 被 service.sh / webui.sh 以库模式 source 时到此为止，不执行任何调优
-[ "${K100PM_LIB_ONLY:-}" = "1" ] && return 0 2>/dev/null
+interfaces() {
+    iface_found=0
+    for iface_dir in "$R"/sys/class/net/wlan0 "$R"/sys/class/net/rmnet_data*; do
+        [ -d "$iface_dir" ] || continue
+        iface=${iface_dir##*/}
+        case $iface in *[!a-zA-Z0-9_.-]*) continue ;; esac
+        iface_found=1
+        "$1" "$iface"
+    done
+    if [ "$1" = fq_setting ] && [ "$ENABLE_NET" = 1 ] && [ "$iface_found" = 0 ]; then
+        skip 'fq（无目标接口）'
+    fi
+}
 
-k100pm_apply_oneshot
+# 只识别内核隐式 noqueue 或 mq + 全部默认 pfifo_fast。独立 clsact 不属于出口树。
+# 规范化父类次序、空白和引用计数，fq 则保留句柄与参数，防止误删外部替换。
+queue_snapshot() {
+    awk '
+        NF == 0 { next }
+        { $1 = $1 }
+        /^qdisc clsact ffff: parent ffff:fff1( |$)/ { next }
+        /^qdisc (noqueue|mq) 0: root( refcnt [0-9]+)?$/ { root = $2; roots++; next }
+        /^qdisc fq [0-9a-fA-F]+: root( |$)/ { root = $0; roots++; next }
+        /^qdisc pfifo_fast 0: parent (0)?:[1-9a-fA-F][0-9a-fA-F]*( refcnt [0-9]+)?( bands 3( priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1)?)?$/ {
+            sub(/^0?:/, "", $5)
+            children[tolower($5)]++
+            n++
+            next
+        }
+        { bad = 1 }
+        END {
+            if (roots != 1 || (root == "mq") != (n > 0)) bad = 1
+            for (i = 1; i <= n; i++) if (children[sprintf("%x", i)] != 1) bad = 1
+            if (bad) print "unknown"
+            else if (root == "mq") print "mq/pfifo_fast/" n
+            else print root
+        }
+    '
+}
 
-exit 0
+default_queue() {
+    case $1 in noqueue|mq/pfifo_fast/[1-9]*) return 0 ;; *) return 1 ;; esac
+}
+
+fq_root() {
+    case $1 in 'qdisc fq '*) return 0 ;; *) return 1 ;; esac
+}
+
+same_iface() {
+    read_node "$iface_dir/ifindex" && [ "$value" = "$index" ]
+}
+
+show_queue() {
+    output=$(tc qdisc show dev "$iface" 2>/dev/null) && [ -n "$output" ] &&
+        queue=$(printf '%s\n' "$output" | queue_snapshot) && same_iface
+}
+
+fq_setting() {
+    record=$STATE/fq.$iface
+    [ "$ENABLE_NET" = 1 ] || [ -f "$record" ] || return 0
+    if ! read_node "$iface_dir/ifindex"; then skip "$iface（缺少 ifindex）"; return; fi
+    index=$value
+    case $index in 0*|*[!0-9]*) skip "$iface（ifindex 无效）"; return ;; esac
+
+    if [ -f "$record" ]; then
+        {
+            IFS= read -r saved_index
+            IFS= read -r before
+            IFS= read -r after
+        } < "$record"
+        if [ "$saved_index" != "$index" ]; then
+            rm -f "$record"
+            skip "$iface（接口已更换）"
+            return
+        fi
+        if ! show_queue; then fail "$iface 队列读取"; return; fi
+        if [ "$queue" != "$after" ] || ! fq_root "$after" || ! default_queue "$before"; then
+            if [ "$ENABLE_NET" = 0 ]; then
+                rm -f "$record"
+            else
+                printf '%s\n' "$index" > "$record" || fail "$iface 状态更新"
+            fi
+            skip "$iface（队列已更改或未确认）"
+            return
+        fi
+        [ "$ENABLE_NET" = 0 ] || return 0
+        if ! same_iface || ! tc qdisc del dev "$iface" root >/dev/null 2>&1; then
+            fail "$iface fq 回退"
+        elif ! show_queue || [ "$queue" != "$before" ]; then
+            fail "$iface fq 回退验证"
+        else
+            rm -f "$record" || fail "$iface 状态清理"
+        fi
+        return
+    fi
+
+    if ! show_queue; then fail "$iface 队列读取"; return; fi
+    fq_root "$queue" && return 0
+    if ! default_queue "$queue"; then skip "$iface（保留现有队列）"; return; fi
+    if ! printf '%s\n%s\n' "$index" "$queue" > "$record"; then
+        rm -f "$record"
+        fail "$iface 原队列保存"
+        return
+    fi
+    before=$queue
+    if ! show_queue || [ "$queue" != "$before" ]; then
+        rm -f "$record"
+        fail "$iface 原队列复核"
+        return
+    fi
+    if ! same_iface || ! tc qdisc replace dev "$iface" root fq >/dev/null 2>&1; then
+        rm -f "$record"
+        fail "$iface fq 设置"
+    elif ! show_queue || ! fq_root "$queue"; then
+        fail "$iface fq 验证"
+    elif ! printf '%s\n' "$queue" >> "$record"; then
+        fail "$iface fq 状态保存"
+    fi
+}
+
+fq_settings() {
+    for stale in "$STATE"/fq.*; do
+        [ -f "$stale" ] || continue
+        if [ ! -d "$R/sys/class/net/${stale##*/fq.}" ]; then rm -f "$stale"; fi
+    done
+    if command -v tc >/dev/null 2>&1; then
+        interfaces fq_setting
+    elif [ "$ENABLE_NET" = 1 ]; then
+        skip 'fq（无 tc）'
+    else
+        for pending in "$STATE"/fq.*; do
+            if [ -f "$pending" ]; then fail 'fq 回退（无 tc）'; break; fi
+        done
+    fi
+}
+
+# 用短期互斥保护读改写。启动时不等待，不启动后台进程。
+run_tuning() (
+    umask 077
+    failed=0
+    if [ "$1" = uninstall ]; then
+        [ -d "$STATE" ] || exit 0
+        ENABLE_NET=0 ENABLE_ADIOS=0 SYNC_ON_SUSPEND=
+    elif ! load_config; then
+        fail '配置读取'
+        exit 1
+    fi
+    if [ -L "$STATE" ] || ! mkdir -p "$STATE" || ! mkdir "$STATE/lock" 2>/dev/null; then
+        fail '运行状态锁定'
+        exit 1
+    fi
+    trap 'rmdir "$STATE/lock" 2>/dev/null; rmdir "$STATE" 2>/dev/null || :' EXIT
+    case ${2:-all} in
+        ENABLE_NET|all)
+            tcp_settings
+            if [ "$1" != early ]; then fq_settings; fi ;;
+    esac
+    case ${2:-all} in ENABLE_ADIOS|all) disks disk_setting ;; esac
+    case ${2:-all} in
+        SYNC_ON_SUSPEND|all)
+            setting "$R/sys/power/sync_on_suspend" sync_on_suspend "$SYNC_ON_SUSPEND" ;;
+    esac
+    exit "$failed"
+)
+
+[ "${K100PM_LIB_ONLY:-}" = 1 ] && return 0
+run_tuning early

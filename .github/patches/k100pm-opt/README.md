@@ -1,10 +1,10 @@
 # K100 Pro Max optimization patches (`feat/k100pm-optimizations`)
 
-Low-risk kernel source patches applied by `.github/actions/k100pm-opt` with
-`patch -p1 --forward --no-backup-if-mismatch -i <file>`. Every file here is a
+The ADIOS kernel patch is applied by `.github/actions/k100pm-opt` with
+`patch -p1 --forward --no-backup-if-mismatch -i <file>`. It is a
 git-style unified diff (`diff --git`, `a/` `b/` prefixes, `-p1`), pure LF.
 
-All three were dry-run applied with both `git apply --check` and GNU `patch -p1
+It was dry-run applied with both `git apply --check` and GNU `patch -p1
 --dry-run --forward` to android.googlesource.com/kernel/common:
 
 | tree | commit |
@@ -14,29 +14,8 @@ All three were dry-run applied with both `git apply --check` and GNU `patch -p1
 
 The branch head is a moving ref: re-check applicability when it advances.
 
-## Patches
-
-### `reduce_freeze_timeout.patch` (Sultan Alsawaf)
-
-- Source: https://github.com/WildKernels/kernel_patches/blob/14baf6a7b405cb60405cbbed4dfa6909003cca33/common/reduce_freeze_timeout.patch
-- Original commit: `0be8fb41e30ad7153a780aea502ebf986b3c12f1`, `Sultan Alsawaf <sultan@kerneltoast.com>`, 2022-05-03
-- Upstream file SHA256: `ff794be82ce325fb2c9cef1e1c302d64a026fb9d13cb3677ff76d5d60f554be1`
-- Vendored file SHA256: `ff794be82ce325fb2c9cef1e1c302d64a026fb9d13cb3677ff76d5d60f554be1`
-- Changes: none, byte-identical to upstream.
-- Effect: `kernel/power/process.c` `freeze_timeout_msecs` 20 s -> 1 s;
-  `kernel/power/main.c` `pm_freeze_timeout_store()` returns early so sysfs
-  cannot override it.
-
-### `f2fs_enlarge_min_fsync_blocks.patch` (Jesse Chan)
-
-- Source: https://github.com/WildKernels/kernel_patches/blob/14baf6a7b405cb60405cbbed4dfa6909003cca33/common/f2fs_enlarge_min_fsync_blocks.patch
-- Original commit: `4612e45ba92cbfcaba1e34dc9e744a0f728dfea8`, `Jesse Chan <jc@linux.com>`, 2020-04-12
-- Upstream file SHA256: `2049fbaa00ba6d707ceae46bd6d6162f2481ead77bbd1f887ee2522387a36cfb`
-- Vendored file SHA256: `2049fbaa00ba6d707ceae46bd6d6162f2481ead77bbd1f887ee2522387a36cfb`
-- Changes: none, byte-identical to upstream.
-- Effect: `fs/f2fs/segment.h` `DEF_MIN_FSYNC_BLOCKS` 8 -> 20 (still defined at
-  that commit, line 806; fsyncs of up to that many dirty pages take the
-  in-place-update path in `fs/f2fs/file.c`). Applies with a line offset only.
+K100 Pro Max leaves the stock freeze timeout and F2FS fsync threshold
+writable. The standard pipeline does not select the upstream `Perf` feature.
 
 ### `0001-linux6.12.44-ADIOS-3.3.0.patch` (Masahito S, firelzrd)
 
@@ -74,17 +53,3 @@ The branch head is a moving ref: re-check applicability when it advances.
   symbol; with `MQ_IOSCHED_DEFAULT_ADIOS` off the hook compiles to the original code.
 
 `SHA256SUMS.txt` covers every other file in this directory (`sha256sum -c SHA256SUMS.txt`).
-
-## Overlap with the other patch sets
-
-The first two files are the same bytes as the `common/` patches that
-`.github/actions/performance` applies when the feature set contains `Perf`
-(`performance/action.yml:37,61`). The K100 Pro Max pipeline does not enable
-`Perf`; if both are ever on, the k100pm-opt step reports them as already
-present instead of failing. (`silence_irq_cpu_logspam.patch` was intentionally
-dropped: the message is already ratelimited and silencing affinity failures
-saves negligible power while hiding diagnostic clues.) No other patch in this
-repository, in WildKernels/kernel_patches or in the SUSFS
-`50_add_susfs_in_gki-android16-6.12` patch touches
-`kernel/power/{process,main}.c`, `fs/f2fs/segment.h`,
-`block/{Kconfig.iosched,Makefile,elevator.c}`.

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================================
-# build-companion-zip.sh —— 打包 K100PM-Opt-Companion 模块 ZIP（供 GitHub Actions 使用）
+# build-companion-zip.sh —— 打包 Meridian 模块 ZIP（供 GitHub Actions 使用）
 #
 # 用法：bash companion/build-companion-zip.sh <输出目录>
-# 产物：<输出目录>/K100PM-Opt-Companion-v<version>.zip 及同名 .zip.sha256
+# 产物：<输出目录>/Meridian-v<version>.zip 及同名 .zip.sha256
 #
 # 约定：
 #   · ZIP 根目录直接是 module.prop 等文件，不套一层目录，KernelSU 管理器可直接安装；
@@ -17,7 +17,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 MODULE_DIR=$SCRIPT_DIR/k100pm-opt-companion
-MODULE_NAME=K100PM-Opt-Companion
+MODULE_NAME=Meridian
 # ZIP 能表示的最早时间是 1980 年，取一个固定的整点保证可重现
 FIXED_TIME="2000-01-01 00:00:00 +0000"
 
@@ -30,6 +30,7 @@ RELEASE_FILES=(
     service.sh
     uninstall.sh
     webui.sh
+    metrics.sh
     webroot/index.html
     README.md
 )
@@ -119,6 +120,7 @@ out, stage, names = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3:]
 with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
     for name in sorted(names):
         info = zipfile.ZipInfo(name, date_time=(2000, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
         info.create_system = 3  # Unix：这样 external_attr 的高 16 位才按权限位解释
         info.external_attr = (0o755 if name.endswith(".sh") else 0o644) << 16
         archive.writestr(info, (stage / name).read_bytes())

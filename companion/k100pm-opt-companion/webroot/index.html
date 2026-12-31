@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <!--
-  K100PM-Opt-Companion WebUI —— 单文件、离线可用（CSS/JS 全部内联，不依赖任何外链）。
+  Meridian WebUI —— 单文件、离线可用（CSS/JS 全部内联，不依赖任何外链）。
 
   参考 KernelSU 官方 WebUI 文档：
     https://github.com/tiann/KernelSU/blob/main/website/docs/guide/module-webui.md
@@ -9,7 +9,7 @@
   安全约束：管理器底层会把参数用空格拼回 shell 命令且不做转义，所以页面只发送
   匹配 ^[A-Za-z0-9_.-]+$ 的参数，桥接脚本 webui.sh 再校验一遍。
 
-  页面骨架与胶囊开关样式改编自 Analytical-CN/Modules-Updater（MIT License）。
+  旧版页面参考 Analytical-CN/Modules-Updater（MIT License）。
   Copyright (c) 2026 Analytical_CN
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -30,181 +30,732 @@
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 -->
+<!--
+Miuix Web by peacegm365, based on compose-miuix-ui/miuix.
+https://github.com/peacegm365/miuix-web/tree/d71ace7c98e71413c4cd174be1ec29523dfbda90
+Modified for Meridian: bundled selected OS4 template, theme, rows, switches and navigation, without external resources.
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+-->
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F7F7F7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0D0D0D" media="(prefers-color-scheme: dark)">
-<title>K100PM 内核调优</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f7f7f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>Meridian</title>
 <style>
-  *,*::before,*::after{box-sizing:border-box}
-  :root{
-    color-scheme:light;
-    --bg:#F7F7F7; --card:#FFFFFF; --primary:#FF6900; --off:#E0E0E0;
-    --t1:#1A1A1A; --t2:#8A8A8A; --line:#EEEEEE;
-    --glass:rgba(247,247,247,.72);
-    --font:"MiSans","MiSans Global","HarmonyOS Sans SC","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;
-  }
-  @media (prefers-color-scheme: dark){
-    :root{
-      color-scheme:dark;
-      --bg:#0D0D0D; --card:#1C1C1C; --off:#3A3A3A;
-      --t1:#E6E6E6; --t2:#8F8F8F; --line:#2A2A2A;
-      --glass:rgba(13,13,13,.72);
-    }
-  }
-  html{-webkit-text-size-adjust:100%}
-  body{margin:0;background:var(--bg);color:var(--t1);font:15px/1.5 var(--font);
-    overflow-x:hidden;max-width:100vw;
-    padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+/* Miuix WebUI · HTML adaptation of compose-miuix-ui 0.9.5-rc07. SPDX-License-Identifier: Apache-2.0 */
+.miuix {
+  color-scheme: light;
+  --mx-primary: #3482ff;
+  --mx-secondary: #e6e6e6;
+  --mx-muted: #f0f0f0;
+  --mx-on-muted: #303030;
+  --mx-tint: #eaf2ff;
+  --mx-selected: #3482ff;
+  --mx-surface: #f7f7f7;
+  --mx-card: #fff;
+  --mx-glint: #ffffff73;
+  --mx-rim: #fffe;
+  --mx-text: #000;
+  --mx-summary: #0009;
+  --mx-hint: #0006;
+  --mx-subtitle: #8c93b0;
+  --mx-line: #e0e0e0;
+  --mx-track: #0000000f;
+  --mx-dim: #0000004d;
+  --mx-error: #e94634;
+  --mx-radius: 16px;
+  background: var(--mx-surface);
+  color: var(--mx-text);
+  font: 400 17px/1.4 MiSans, system-ui, sans-serif;
+  accent-color: var(--mx-primary);
+  -webkit-tap-highlight-color: transparent;
+}
+.miuix[data-theme="dark"] {
+  color-scheme: dark;
+  --mx-primary: #277af7;
+  --mx-secondary: #505050;
+  --mx-muted: #434343;
+  --mx-on-muted: #d9d9d9;
+  --mx-tint: #2b3b54;
+  --mx-selected: #4788ff;
+  --mx-surface: #000;
+  --mx-card: #242424;
+  --mx-glint: #ffffff18;
+  --mx-rim: #ffffff47;
+  --mx-text: #ffffffe6;
+  --mx-summary: #ffffff80;
+  --mx-hint: #fff6;
+  --mx-subtitle: #787e96;
+  --mx-line: #393939;
+  --mx-track: #ffffff26;
+  --mx-dim: #0009;
+  --mx-error: #f12522;
+}
+.miuix *, .miuix *::before, .miuix *::after { box-sizing: border-box; }
+.miuix [hidden] { display: none !important; }
+.miuix :where(button, input, select, textarea, summary) {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}
+.miuix :where(button, select, summary, label, input:not([type=text], [type=search])) { cursor: pointer; }
+.miuix :focus-visible { outline: 2px solid var(--mx-primary); outline-offset: 2px; }
+.miuix :disabled { cursor: default; opacity: .38; }
+.mx-icon { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+.mx-bar, .mx-row, .mx-actions, .mx-tools, .mx-crumbs { display: flex; align-items: center; gap: 12px; }
+.mx-bar { min-height: 52px; padding: 0 16px; }
+/* TextStyles.kt */
+.mx-text-main, .mx-paragraph, .mx-text-button, .mx-headline1 { font-size: 17px; }
+.mx-paragraph { line-height: 1.2; }
+.mx-body1, .mx-headline2 { font-size: 16px; }
+.mx-body2, .mx-text-subtitle { font-size: 14px; }
+.mx-text-subtitle { font-weight: 700; }
+.mx-footnote1 { font-size: 13px; }
+.mx-footnote2 { font-size: 11px; }
+.mx-title1 { font-size: 32px; }
+.mx-title2 { font-size: 24px; }
+.mx-title3 { font-size: 20px; }
+.mx-title4 { font-size: 18px; }
+.mx-title { margin: 0; font-size: 32px; font-weight: 600; }
+.mx-subtitle { margin: 0; padding: 8px 16px; font-size: 14px; color: var(--mx-subtitle); }
+.mx-card { background: var(--mx-card); border-radius: var(--mx-radius); }
+.mx-pad { padding: 16px; }
+button.mx-card { border: 0; text-align: start; width: 100%; transition: transform .22s cubic-bezier(.2,.8,.2,1); }
+[data-longpress] { user-select: none; -webkit-touch-callout: none; }
+[data-press=sink]:not(:disabled,[aria-disabled=true]):is(:active,[aria-pressed=true]) { transform: scale(.94); }
+[data-press=tilt]:not(:disabled,[aria-disabled=true]):active { transform: perspective(800px) rotateX(var(--mx-tilt-x)) rotateY(var(--mx-tilt-y)); }
+.mx-row:has(> .mx-row-bottom) { flex-wrap: wrap; }
+.mx-row-bottom { flex-basis: 100%; min-width: 0; }
+.mx-row {
+  width: 100%; min-height: 56px; padding: 16px; border: 0;
+  text-align: start; border-radius: inherit; background: transparent;
+}
+.mx-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mx-summary { display: block; color: var(--mx-summary); font-size: 14px; margin-top: 3px; }
+.mx-value { color: var(--mx-summary); font-size: 16px; font-variant-numeric: tabular-nums; }
+.mx-arrow::after, .mx-select::after, .mx-crumbs > * + *::before {
+  content: ''; width: 9px; height: 9px; flex: none;
+  border: solid var(--mx-hint); border-width: 2px 2px 0 0; transform: rotate(45deg);
+}
+.mx-divider { margin: 0 16px; border: none; border-top: .75px solid var(--mx-line); }
+.mx-actions > * { flex: 1; }
+.mx-btn, .mx-icon-btn, .mx-fab {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 40px; min-width: 58px; padding: 13px 16px; border: none;
+  background: var(--mx-muted); color: var(--mx-on-muted); border-radius: var(--mx-radius);
+  font-weight: 500; line-height: 1.25; text-decoration: none;
+  transition: transform .18s, filter .18s;
+}
+.mx-icon-btn { padding: 8px; min-width: 40px; border-radius: 50%; }
+.mx-fab { min-width: 60px; min-height: 60px; border-radius: 50%; box-shadow: 0 4px 12px #0002; }
+.mx-primary, .mx-fab { background: var(--mx-primary); color: white; }
+.mx-danger { background: var(--mx-error); color: white; }
+.mx-flat { background: transparent; color: var(--mx-primary); }
+:is(.mx-btn, .mx-icon-btn, .mx-fab):not(:disabled):active { transform: scale(.96); filter: brightness(.9); }
+:is(button, label).mx-row:not(:disabled):active, .mx-row[data-hold] { background: var(--mx-track); }
+.mx-badge { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; font: 600 11px system-ui; border-radius: 10px; color: white; background: var(--mx-error); }
+.mx-badge:empty { min-width: 6px; height: 6px; padding: 0; }
 
-  header{position:sticky;top:0;z-index:5;
-    padding:calc(18px + env(safe-area-inset-top)) 20px 10px;
-    transition:background .2s}
-  header.scrolled{background:var(--glass);
-    backdrop-filter: blur(20px);-webkit-backdrop-filter: blur(20px)}
-  header h1{margin:0;font-size:26px;font-weight:700;line-height:1.25}
-  header p{margin:4px 0 0;font-size:13px;color:var(--t2)}
-
-  main{max-width:720px;margin:0 auto}
-  .card{background:var(--card);border-radius:24px;margin:0 12px 12px;padding:4px 0;
-    box-shadow:0 1px 2px rgba(0,0,0,.03)}
-  .card h2{font-size:13px;font-weight:500;color:var(--t2);margin:12px 16px 6px}
-
-  .kv{display:flex;justify-content:space-between;align-items:center;gap:12px;
-    min-height:44px;padding:0 16px;font-size:14px;color:var(--t2)}
-  .kv b{color:var(--t1);font-weight:500;text-align:right;min-width:0;word-break:break-word}
-
-  /* 设置行：标题 + 一行说明 + 右侧控件；行高不小于 56px，分隔线左侧缩进 16px */
-  .row{display:flex;align-items:center;gap:14px;min-height:56px;padding:10px 16px;position:relative}
-  .row + .row::before{content:'';position:absolute;left:16px;right:0;top:0;
-    border-top:1px solid var(--line)}
-  .txt{flex:1;min-width:0}
-  .t{font-size:15.5px;font-weight:500;line-height:1.35}
-  .d{font-size:12.5px;color:var(--t2);margin-top:2px;line-height:1.4}
-  .ctl{display:flex;align-items:center;gap:8px;flex:none;min-width:0}
-
-  /* MIUIX 胶囊开关：44×26，白色滑块 */
-  .switch{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:26px;
-    border-radius:13px;background:var(--off);position:relative;margin:0;cursor:pointer;
-    transition:background .2s;outline:none}
-  .switch::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;
-    border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);
-    transition:transform .2s}
-  .switch:checked{background:var(--primary)}
-  .switch:checked::after{transform:translateX(18px)}
-
-  /* 滑杆：橙色轨道 */
-  .slider{appearance:none;-webkit-appearance:none;width:150px;max-width:44vw;height:26px;
-    background:transparent;margin:0}
-  .slider::-webkit-slider-runnable-track{height:4px;border-radius:2px;
-    background:linear-gradient(to right,var(--primary) var(--p,50%),var(--line) var(--p,50%))}
-  .slider::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-8px;
-    border-radius:50%;background:var(--primary)}
-  .val{color:var(--primary);font-size:13px;min-width:58px;text-align:right;
-    font-variant-numeric:tabular-nums}
-  .picker{appearance:none;border:0;background:transparent;color:var(--primary);font:inherit;
-    font-size:15px;padding:8px 0;max-width:44vw;white-space:nowrap;overflow:hidden;
-    text-overflow:ellipsis;cursor:pointer}
-
-  .bar{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;gap:12px;align-items:center;
-    padding:10px 16px calc(10px + env(safe-area-inset-bottom));
-    background:var(--card);border-top:1px solid var(--line)}
-  .btn{appearance:none;border:0;border-radius:999px;height:46px;padding:0 22px;font:inherit;
-    font-size:15px;font-weight:600;cursor:pointer;transition:opacity .15s;white-space:nowrap}
-  .btn:active{opacity:.7}
-  .btn[disabled]{opacity:.4;pointer-events:none}
-  .btn.primary{flex:1;background:var(--primary);color:#fff}
-  .btn.text{background:transparent;color:var(--primary)}
-
-  /* 底部弹出的圆角选择面板 */
-  .sheet{position:fixed;inset:0;z-index:10}
-  .sheet[hidden]{display:none}
-  .mask{position:absolute;inset:0;background:rgba(0,0,0,.4)}
-  .panel{position:absolute;left:0;right:0;bottom:0;background:var(--card);
-    border-radius:24px 24px 0 0;padding:18px 12px calc(12px + env(safe-area-inset-bottom));
-    animation:up .2s ease-out;max-height:70vh;overflow-y:auto}
-  @keyframes up{from{transform:translateY(30%);opacity:0}to{transform:none;opacity:1}}
-  .sheet-title{font-size:13px;color:var(--t2);text-align:center;margin-bottom:6px}
-  .opt{display:flex;align-items:center;justify-content:space-between;width:100%;
-    min-height:52px;padding:0 16px;border:0;border-radius:14px;background:transparent;
-    color:var(--t1);font:inherit;font-size:15px;cursor:pointer}
-  .opt:active{background:var(--bg)}
-  .opt[aria-checked="true"]{color:var(--primary);font-weight:600}
-  .sheet-cancel{margin-top:8px;width:100%;height:48px;border:0;border-radius:999px;
-    background:var(--bg);color:var(--t1);font:inherit;font-size:15px;font-weight:600}
-
-  #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));z-index:20;
-    transform:translateX(-50%);max-width:88vw;padding:9px 16px;border-radius:999px;
-    background:rgba(32,34,38,.94);color:#fff;font-size:13px;text-align:center;
-    opacity:0;transition:opacity .2s;pointer-events:none}
-  #toast.show{opacity:1}
+/* Native inputs retain keyboard, label and form behavior. */
+.mx-switch, .mx-check, .mx-radio {
+  appearance: none; display: inline-grid; place-items: center; flex: none;
+  width: 26px; height: 26px; border: 0; padding: 0; border-radius: 50%;
+  background: var(--mx-secondary); transition: background-color .2s;
+}
+.mx-switch { width: 49px; height: 28px; border-radius: 28px; justify-items: start; touch-action: pan-y; }
+.mx-switch::before {
+  content: ''; margin-inline-start: 4px; width: 20px; height: 20px; background: white; border-radius: 50%;
+  transform: translateX(var(--mx-drag,var(--mx-offset,0)));
+  box-shadow: 0 1px 3px #0001; transition: transform .346s cubic-bezier(.28,1.5,.48,1), scale .2s;
+}
+.mx-switch:checked { --mx-offset: 21px; }
+.mx-switch:checked:dir(rtl) { --mx-offset: -21px; }
+.mx-switch:enabled:active::before { scale: 1.127; }
+.mx-switch.mx-dragging::before { transition-duration: 0s,.2s; }
+.mx-row[aria-pressed=true], .mx-row:has(.mx-radio:checked), .mx-row:has(.mx-radio:checked) .mx-summary { color: var(--mx-primary); }
+.mx-switch:checked, .mx-check:checked, .mx-check:indeterminate { background: var(--mx-primary); }
+.mx-tabs, .mx-nav, .mx-rail {
+  display: flex; align-items: stretch; position: relative; border-radius: 999px;
+  user-select: none; touch-action: pan-y; isolation: isolate; min-width: 0;
+}
+.mx-tabs { height: 40px; padding: 3px; gap: 8px; }
+:is(.mx-nav,.mx-action-bar) { width: min(100%,344px); margin-inline: auto; padding-inline: 8px; --mx-bar-press: rgb(0 0 0 / .16); }
+.mx-nav { height: 54px; padding-block: 6px; }
+.mx-tabs label, .mx-nav label, .mx-rail label {
+  position: relative; display: flex; align-items: center; justify-content: center; flex: 1;
+  min-width: 0; border-radius: 999px; color: var(--mx-text); font-size: 14px;
+  white-space: nowrap; transition: opacity .15s, color .15s;
+}
+:is(.mx-tabs, .mx-nav, .mx-rail) input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
+:is(.mx-tabs, .mx-nav, .mx-rail) label:has(:focus-visible) { outline: 2px solid var(--mx-primary); outline-offset: -2px; }
+:is(.mx-tabs, .mx-nav, .mx-rail) label:has(:checked) { font-weight: 700; }
+:is(.mx-tabs, .mx-nav) label.mx-touch { opacity: .6; }
+.mx-indicator {
+  position: absolute; left: 0; inset-block: 3px; border-radius: 999px; pointer-events: none;
+  background: var(--mx-indicator,rgb(0 0 0 / .06)); transition: background .35s, transform .3s cubic-bezier(.2,.8,.2,1);
+}
+.mx-pressed .mx-indicator { background: var(--mx-bar-press,rgb(0 0 0 / .14)); transform: scale(.9); transition-duration: .2s, .15s; }
+[data-theme=dark] .mx-indicator { background: var(--mx-indicator,rgb(255 255 255 / .12)); }
+[data-theme=dark] .mx-pressed .mx-indicator { background: rgb(255 255 255 / .26); }
+.mx-nav label, .mx-action-bar > button { flex-direction: column; font-size: 11px; line-height: 1.25; }
+.mx-glass.mx-btn { border-radius: 999px; }
+.mx-glass.mx-btn.mx-primary { background: var(--mx-primary); color: white; }
+/* Meridian */
+body { height:100vh; height:100dvh; display:flex; flex-direction:column; margin:0; --mx-radius:21px; font-family:"MiSans","HarmonyOS Sans SC","PingFang SC",system-ui,sans-serif }
+main { margin:0 auto; width:100%; min-height:0; flex:1; overflow:auto; max-width:580px; padding:calc(21px + env(safe-area-inset-top)) 16px 12px }
+header { display:flex; justify-content:space-between; align-items:center; padding:0 8px 19px }
+h1.mx-title { letter-spacing:-.8px; font-weight:550; font-size:34px }
+.mx-icon-btn { width:44px; height:44px; background:var(--mx-card) }
+.mx-icon-btn:disabled svg { animation:spin .8s linear infinite }
+@keyframes spin {to {transform:rotate(1turn)}}
+.mx-card { margin-bottom:12px; overflow:hidden }
+.mx-subtitle { margin-top:8px; padding:9px 12px 8px; color:var(--mx-summary); font-weight:450 }
+.mx-row { min-height:52px; padding:13px 19px }
+#facts .mx-row, #report .mx-row { min-height:47px; padding-block:11px }
+.mx-row .mx-value { max-width:58%; text-align:end; overflow-wrap:anywhere; font-size:15px }
+.mx-summary { font-size:13px; line-height:1.45; overflow-wrap:anywhere }
+.mx-divider { border-color:var(--mx-track); margin-inline:19px }
+.settings .mx-divider { margin-left:67px }
+.glyph { width:36px; height:36px; display:grid; place-items:center; border-radius:12px; color:white; flex:none }
+.glyph svg { width:22px; height:22px }
+.blue {background:linear-gradient(145deg,#5abaff,#2670fe)}
+.green {background:linear-gradient(145deg,#59deb6,#0db691)}
+.violet {background:linear-gradient(145deg,#ad9afa,#7660ed)}
+.tiles {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
+.tile {padding:15px 18px; position:relative; min-height:88px}
+.tile strong {display:block; font-size:26px; font-weight:550; letter-spacing:-.6px; overflow-wrap:anywhere}
+.tile span {color:var(--mx-summary);font-size:13px}
+.tile svg {position:absolute; right:14px; top:18px; color:var(--mx-primary); width:19px; height:19px}
+.tile + .tile svg {color:#11ba96}
+.foot {font-size:13px; color:var(--mx-summary); margin:8px 12px 18px; line-height:1.55; overflow-wrap:anywhere}
+footer {flex:none; display:flex; justify-content:center; padding:10px 16px calc(16px + env(safe-area-inset-bottom)); pointer-events:none; z-index:3}
+.mx-nav { width:min(100%,280px); height:64px; padding:6px 10px; pointer-events:auto; box-shadow:0 5px 30px #00000013, inset 0 1px 1px var(--mx-rim); background:color-mix(in srgb,var(--mx-card) 86%,transparent); backdrop-filter: blur(20px) saturate(170%); -webkit-backdrop-filter: blur(20px) saturate(170%) }
+.mx-nav label { gap:2px; font-weight:500 }
+.mx-nav label:has(:checked) { color:var(--mx-selected); font-weight:600 }
+.mx-nav .mx-indicator {inset-block:5px; background:var(--mx-track)}
+.mx-nav svg {width:23px; height:23px}
+#toast {position:fixed; bottom:calc(102px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); width:max-content; max-width:88vw; font-size:14px; z-index:6; color:var(--mx-card); background:var(--mx-text); border-radius:22px; padding:12px 18px; pointer-events:none}
+#toast:not(.show) {display:none}
+#notice {color:var(--mx-error)}
+.mx-btn {border-radius:32px; font-size:16px}
+#mark {width:100%}
+.hero {position:relative; padding:21px; background:linear-gradient(125deg,#243870,#5366b4); color:#fff; isolation:isolate}
+.hero small {color:#dbe4ff; font-size:14px}
+.hero strong {display:block; font-size:36px; line-height:1.3; font-weight:520; margin:5px 0}
+.hero svg {position:absolute; width:130px; right:0; top:0; z-index:-1}
+.hero div {font-size:14px; color:#e6edff}
+.meter {margin:0 19px 15px; height:6px; border-radius:10px; background:var(--mx-track)}
+.meter i {display:block; height:100%; border-radius:inherit; background:var(--mx-primary)}
+#device {display:flex; flex-wrap:wrap; gap:8px; margin:0 0 15px}
+#device button {min-height:36px; padding:7px 16px; font-size:15px}
+.chart {padding:18px 19px}
+.chart strong {font-size:24px; font-weight:550; font-variant-numeric:tabular-nums}
+.chart svg {display:block; margin:13px 0; width:100%; height:90px; overflow:visible}
+.chart .mx-summary {margin:0 0 6px}
+.legend {display:flex; justify-content:space-between; font-size:12px; color:var(--mx-summary)}
+#size {width:100%; margin:14px 0 0}
+#batch {white-space:pre-line; font-variant-numeric:tabular-nums}
+@media(max-width:355px){.settings .glyph,.tile svg{display:none}.settings .mx-divider{margin-left:19px}.tile{padding:15px 12px}.mx-row{padding-inline:14px}.hero svg{opacity:.6}}
+@media(prefers-reduced-motion:reduce){* {animation:none!important;transition:none!important}}
 </style>
 </head>
-<body>
-<header id="top">
-  <h1>K100PM 内核调优</h1>
-  <p id="subtitle">正在读取…</p>
-</header>
-
+<body class="miuix" data-mode="auto">
 <main>
-  <section class="card">
-    <h2>运行状态</h2>
-    <div class="kv"><span>内核版本</span><b id="st-kernel">–</b></div>
-    <div class="kv"><span>TCP 拥塞算法</span><b id="st-tcp">–</b></div>
-    <div class="kv"><span>队列调度（qdisc）</span><b id="st-fq">–</b></div>
-    <div class="kv"><span>I/O 调度器</span><b id="st-io">–</b></div>
-    <div class="kv"><span>zram 主算法（只读）</span><b id="st-zram">–</b></div>
-  </section>
-
-  <section class="card">
-    <h2>网络</h2>
-    <div class="row"><div class="txt"><div class="t">网络调优</div><div class="d">拥塞控制设为 BBR、TCP 时延参数、给 wlan0 与 rmnet 设 fq</div></div>
-      <input type="checkbox" class="switch" data-key="ENABLE_NET"></div>
-    <div class="row"><div class="txt"><div class="t">fq 巡检间隔</div><div class="d">系统把队列改回去时自动补设；0 = 只在开机时设一次</div></div>
-      <div class="ctl"><input type="range" class="slider" data-key="QDISC_WATCH_SEC" min="0" max="86400" step="5"><span class="val" id="v-QDISC_WATCH_SEC"></span></div></div>
-  </section>
-
-  <section class="card">
-    <h2>内存</h2>
-    <div class="row"><div class="txt"><div class="t">内存调优</div><div class="d">vm.watermark_boost_factor、vfs_cache_pressure、page-cluster（用 Scene 附加模块 2 时建议关闭）</div></div>
-      <input type="checkbox" class="switch" data-key="ENABLE_VM"></div>
-    <div class="row"><div class="txt"><div class="t">MGLRU 最小存活时间</div><div class="d">0 = 不提前杀后台；越大后台越容易被回收</div></div>
-      <div class="ctl"><input type="range" class="slider" data-key="MGLRU_MIN_TTL_MS" min="0" max="3600000" step="100"><span class="val" id="v-MGLRU_MIN_TTL_MS"></span></div></div>
-  </section>
-
-  <section class="card">
-    <h2>I/O 调度器</h2>
-    <div class="row"><div class="txt"><div class="t">切换到 adios</div><div class="d">开启立即生效；关闭后需重启才回到内核默认调度器</div></div>
-      <input type="checkbox" class="switch" data-key="ENABLE_ADIOS"></div>
-  </section>
-
-  <section class="card">
-    <h2>功耗</h2>
-    <div class="row"><div class="txt"><div class="t">workqueue 节能模式</div><div class="d">只对写入之后才创建的内核工作队列生效</div></div>
-      <input type="checkbox" class="switch" data-key="WQ_POWER_EFFICIENT"></div>
-    <div class="row"><div class="txt"><div class="t">休眠前 sync</div><div class="d">关闭可缩短休眠延迟；突然掉电时未落盘的数据可能丢失</div></div>
-      <input type="checkbox" class="switch" data-key="SYNC_ON_SUSPEND"></div>
-  </section>
+<header><h1 class="mx-title" id="title">Meridian</h1>
+<button id="refresh" class="mx-icon-btn" aria-label="刷新"><svg class="mx-icon" viewBox="0 0 24 24"><path d="M20 4v6h-6M20 10a8.3 8.3 0 1 0-.8 6"></path></svg></button></header>
+<div id="notice" class="foot" role="alert" hidden></div>
+<section id="home">
+<div class="tiles">
+<div class="mx-card tile"><span>拥塞控制</span><svg class="mx-icon" viewBox="0 0 24 24"><path d="M3 17v-3m5 3V9m5 8V5m5 12V2"></path></svg><strong id="tcp">—</strong></div>
+<div class="mx-card tile"><span>存储调度</span><svg class="mx-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"></rect><path d="M4 13h16M7 16.5h3"></path></svg><strong id="io">—</strong></div>
+</div>
+<h2 class="mx-subtitle">设置</h2>
+<div class="mx-card settings">
+<label class="mx-row"><span class="glyph blue"><svg class="mx-icon" viewBox="0 0 24 24"><path d="M2 8q10-9 20 0M5 12q7-6 14 0M8.5 16q3.5-3 7 0"></path><circle cx="12" cy="19" r="1" fill="currentColor"></circle></svg></span><span class="mx-grow">网络调优<span class="mx-summary">BBR 与可用的 fq 队列</span></span><input class="mx-switch" type="checkbox" data-key="ENABLE_NET" disabled></label>
+<hr class="mx-divider">
+<label class="mx-row"><span class="glyph green"><svg class="mx-icon" viewBox="0 0 24 24"><path d="M3 17l3-11a2 2 0 0 1 2-1.5h8A2 2 0 0 1 18 6l3 11"></path><rect x="3" y="13" width="18" height="7" rx="3"></rect><path d="M7 16.5h2"></path></svg></span><span class="mx-grow">ADIOS<span class="mx-summary">存储 I/O 调度器</span></span><input class="mx-switch" type="checkbox" data-key="ENABLE_ADIOS" disabled></label>
+<hr class="mx-divider">
+<label class="mx-row"><span class="glyph violet"><svg class="mx-icon" viewBox="0 0 24 24"><path d="M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11ZM17 4v5m-2.5-2.5h5"></path></svg></span><span class="mx-grow">休眠前同步<span class="mx-summary">将待写数据刷入存储</span></span><input class="mx-switch" type="checkbox" data-key="SYNC_ON_SUSPEND" disabled></label>
+</div>
+<h2 class="mx-subtitle">运行状态</h2>
+<div class="mx-card" id="facts"></div>
+<div class="foot" id="kernel"></div>
+</section>
+<section id="sleep" hidden>
+<div class="mx-card hero">
+<svg viewBox="0 0 130 145"><circle cx="93" cy="47" r="70" fill="#ffffff0a"></circle><circle cx="93" cy="47" r="53" fill="#ffffff0d"></circle><path d="M89 20a30 30 0 1 0 30 41A34 34 0 0 1 89 20" fill="#e3ebff"></path><path d="M49 30v11m-5.5-5.5h11M106 33v8m-4-4h8" stroke="#fff" stroke-width="2" stroke-linecap="round"></path></svg>
+<small id="scope">本次开机</small><strong id="duration">—</strong><div id="battery">—</div></div>
+<button id="mark" class="mx-btn mx-primary" disabled>开始观察</button>
+<p id="hint" class="foot">息屏前开始，亮屏后回来查看。无需保持页面打开。</p>
+<div class="mx-card" id="report"></div>
+<h2 class="mx-subtitle">唤醒事件</h2><div class="mx-card" id="wakeups"></div>
+<p class="foot">事件次数不代表耗电量。缺少的统计显示为「—」。</p>
+</section>
+<section id="storage" hidden>
+<div id="device"></div>
+<p id="empty" class="foot" hidden>未检测到可读取的 ADIOS 设备。</p>
+<div id="model" hidden>
+<div class="mx-card chart">
+<div class="mx-summary">模型估算 · <span id="kib">64</span> KiB</div>
+<div class="tiles"><div><small style="color:var(--mx-selected)">读取</small><br><strong id="read">—</strong></div><div><small style="color:#12b38e">写入</small><br><strong id="write">—</strong></div></div>
+<svg viewBox="0 0 300 90" preserveAspectRatio="none" aria-label="读取和写入模型随请求大小的变化" role="img">
+<path d="M0 1H300M0 45H300M0 89H300" stroke="var(--mx-track)" fill="none"></path>
+<path id="readLine" stroke="var(--mx-selected)" stroke-width="2.6" fill="none"></path>
+<path id="writeLine" stroke="#12b38e" stroke-width="2.6" fill="none"></path>
+<path id="cursor" stroke="var(--mx-summary)" stroke-dasharray="3 4"></path></svg>
+<div class="legend"><span>4 KiB</span><span>256 KiB</span><span>512 KiB</span></div>
+<input type="range" min="4" max="512" value="64" step="4" id="size" aria-label="请求大小，单位 KiB">
+</div>
+<div class="mx-card" id="diskinfo"></div>
+<p class="foot">仅在本页可见时每 5 秒刷新。曲线来自调度器模型，不能作为实测延迟。</p>
+</div>
+</section>
 </main>
-
-<div class="bar">
-  <button type="button" class="btn text" id="reset">恢复默认</button>
-  <button type="button" class="btn primary" id="save" disabled>保存并立即应用</button>
-</div>
-
-<div class="sheet" id="sheet" hidden>
-  <div class="mask" id="sheet-mask"></div>
-  <div class="panel" role="dialog" aria-modal="true">
-    <div class="sheet-title" id="sheet-title"></div>
-    <div id="sheet-opts"></div>
-    <button type="button" class="sheet-cancel" id="sheet-cancel">取消</button>
-  </div>
-</div>
-
+<footer>
+<nav class="mx-nav" id="nav" aria-label="页面">
+<label><input type="radio" name="page" value="home" checked><svg class="mx-icon" viewBox="0 0 24 24"><path d="M3 12 12 3l9 9v7a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2Z"></path></svg>首页</label>
+<label><input type="radio" name="page" value="sleep"><svg class="mx-icon" viewBox="0 0 24 24"><path d="M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11ZM17 4v5m-2.5-2.5h5"></path></svg>休眠</label>
+<label><input type="radio" name="page" value="storage"><svg class="mx-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"></rect><path d="M7 16v-4m5 4V7m5 9V9"></path></svg>存储</label>
+</nav>
+</footer>
 <div id="toast" role="status"></div>
-
 <script>
+/* Miuix Web UI · SPDX-License-Identifier: Apache-2.0 */
+(() => {
+  const system = matchMedia('(prefers-color-scheme: dark)');
+
+  function setTheme(mode, root = document.querySelector('.miuix')) {
+    root.dataset.mode = mode;
+    root.dataset.theme = mode === 'auto' ? (system.matches ? 'dark' : 'light') : mode;
+  }
+
+  system.addEventListener('change', () => {
+    document.querySelectorAll('.miuix[data-mode="auto"]').forEach(root => setTheme('auto', root));
+  });
+  // GlassMotion: independent leading/trailing edge springs stretch the indicator in flight.
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  // Advance a damped spring by elapsed time, keeping velocity across target changes.
+  function advanceEdge(edge, dt, threshold = .05) {
+    const {position, velocity, target, damping, response} = edge;
+    const omega = 2*Math.PI/response;
+    const decay = damping*omega;
+    const frequency = omega*Math.sqrt(1-damping*damping);
+    const c = Math.cos(frequency*dt);
+    const s = frequency ? Math.sin(frequency*dt)/frequency : dt;
+    const fade = Math.exp(-decay*dt);
+    const offset = position-target;
+    edge.position = target + fade*(offset*c + (velocity+decay*offset)*s);
+    edge.velocity = fade*(velocity*c - (omega*omega*offset+decay*velocity)*s);
+    if (Math.abs(edge.position-target) < threshold && Math.abs(edge.velocity) < threshold*20) {
+      edge.position = target;
+      edge.velocity = 0;
+    }
+  }
+  function initTrack(track) {
+    if (track.querySelector('.mx-indicator')) return;
+    const chip = document.createElement('span');
+    chip.className = 'mx-indicator';
+    chip.setAttribute('aria-hidden', 'true');
+    track.prepend(chip);
+    const rail = track.matches('.mx-rail');
+    const overhang = track.matches('.mx-nav') ? 5 : 0;
+    const left = {}, right = {};
+    let frame, lastTime, trackWidth, drag;
+
+    function paint() {
+      // Only constrain the rendered edges: the free edge can still squeeze and rebound.
+      const inset = Math.min(3,trackWidth/2);
+      const end = trackWidth-inset;
+      const x = Math.max(inset,Math.min(end,left.position));
+      const width = Math.max(0,Math.min(end,right.position)-x);
+      chip.style.translate = x+'px';
+      chip.style.width = width+'px';
+    }
+    function tick(now) {
+      const dt = Math.max(0,now-lastTime)/1000;
+      lastTime = now;
+      advanceEdge(left,dt);
+      advanceEdge(right,dt);
+      paint();
+      frame = left.velocity || right.velocity || left.position !== left.target || right.position !== right.target
+        ? requestAnimationFrame(tick) : null;
+    }
+    function move(x, end, mode, movingRight = x > left.position) {
+      if (mode && x === left.target && end === right.target) return;
+      left.target = x;
+      right.target = end;
+      if (!mode || reduced.matches || left.position == null) {
+        cancelAnimationFrame(frame);
+        frame = null;
+        left.position = x;
+        right.position = end;
+        left.velocity = right.velocity = 0;
+        paint();
+        return;
+      }
+      for (const edge of [left,right]) {
+        const leading = movingRight ? edge === right : edge === left;
+        edge.damping = mode === 'drag' ? 1 : leading ? .7 : .75;
+        edge.response = mode === 'drag' ? .15 : leading ? .4 : .5;
+      }
+      if (frame == null) {
+        lastTime = performance.now();
+        frame = requestAnimationFrame(tick);
+      }
+    }
+    function bounds(label, origin, scale) {
+      if (rail) return {label,x:label.offsetLeft,end:label.offsetLeft+label.offsetWidth};
+      const rect = label.getBoundingClientRect();
+      return {label, x:(rect.left-origin)/scale-overhang, end:(rect.right-origin)/scale+overhang};
+    }
+    function align(mode) {
+      const selected = track.querySelector('input:checked')?.closest('label');
+      chip.hidden = !selected?.offsetHeight;
+      if (chip.hidden) return;
+      if (rail) {
+        chip.style.top = selected.offsetTop+'px';
+        chip.style.height = selected.offsetHeight+'px';
+      }
+      const rect = track.getBoundingClientRect();
+      if (!rect.width) return;
+      // The bar can be scaled during a navigation/action handoff. Keep spring targets in layout pixels.
+      trackWidth = track.offsetWidth;
+      const {x,end} = bounds(selected,rect.left,rect.width/trackWidth);
+      move(x,end,mode);
+    }
+    new ResizeObserver(() => align()).observe(track);
+    track.addEventListener('change', e => {
+      align(chip.hidden ? null : 'settle');
+      if (rail && track.scrollHeight > track.clientHeight) e.target.closest('label')?.scrollIntoView({block:'nearest'});
+    });
+    if (rail) {
+      const toggle = track.querySelector('button[aria-expanded]');
+      if (toggle?.getAttribute('aria-expanded') === 'true') track.classList.add('mx-expanded');
+      toggle?.setAttribute('aria-expanded',track.classList.contains('mx-expanded'));
+      toggle?.addEventListener('click', () => {
+        const labels = [...track.querySelectorAll(':scope > label')];
+        const before = labels.map(label => label.getBoundingClientRect());
+        const expanded = track.classList.toggle('mx-expanded');
+        toggle.setAttribute('aria-expanded',expanded);
+        track.scrollTop = 0;
+        align();
+        if (!reduced.matches) labels.forEach((label,i) => {
+          const rect = label.getBoundingClientRect();
+          const transform = `translate(${before[i].x-rect.x}px,${before[i].y-rect.y}px)`;
+          label.animate([{transform},{transform:'none'}],{duration:350,easing:'cubic-bezier(.2,.8,.2,1)'});
+        });
+        track.dispatchEvent(new CustomEvent('expandedchange',{bubbles:true,detail:expanded}));
+      });
+    }
+    track.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      if (track.closest('[inert],[hidden]') || (rail && (track.matches('.mx-expanded') || e.target.closest('button')))) return;
+      if (!trackWidth) align();
+      // Freeze hit regions for this gesture, independent of the stretched capsule.
+      const rect = track.getBoundingClientRect();
+      const origin = rect.left;
+      const scale = rect.width/track.offsetWidth;
+      const slots = [...track.querySelectorAll('label')].filter(label => label.offsetWidth).map(label => bounds(label,origin,scale));
+      if (!slots.length) return;
+      const nearest = x => {
+        const distance = slot => Math.abs((slot.x+slot.end)/2 - (x-origin)/scale);
+        return slots.reduce((a,b) => distance(a) <= distance(b) ? a : b);
+      };
+      const first = nearest(e.clientX);
+      if (first.label.querySelector('input').disabled) return;
+      if (chip.hidden) {
+        chip.hidden = false;
+        if (rail) {
+          chip.style.top = first.label.offsetTop+'px';
+          chip.style.height = first.label.offsetHeight+'px';
+        }
+      }
+      track.setPointerCapture(e.pointerId);
+      drag = {nearest, first, scale, current:first, start:e.clientX, last:e.clientX};
+      track.classList.add('mx-pressed');
+      first.label.classList.add('mx-touch');
+      move(first.x,first.end,'settle');
+    });
+    track.addEventListener('pointermove', e => {
+      if (!drag || !track.hasPointerCapture(e.pointerId)) return;
+      const travel = (e.clientX-drag.start)/drag.scale;
+      const delta = (e.clientX-drag.last)/drag.scale;
+      drag.last = e.clientX;
+      if (Math.abs(travel)<4 && !drag.moved) return;
+      drag.moved = true;
+      const next = drag.nearest(e.clientX);
+      const changed = next !== drag.current;
+      if (changed) {
+        drag.current.label.classList.remove('mx-touch');
+        next.label.classList.add('mx-touch');
+        drag.current = next;
+      }
+      const inset = overhang ? 0 : 3;
+      const limit = trackWidth-inset;
+      const width = drag.first.end-drag.first.x;
+      const x = Math.max(inset,Math.min(limit-width,drag.first.x+travel));
+      const end = x+width;
+      const trail = changed ? 0 : Math.min(Math.abs(delta)*4,60/devicePixelRatio);
+      move(delta > 0 && end < limit ? x-trail : x,
+        delta < 0 && x > inset ? end+trail : end, changed ? 'settle' : 'drag', delta > 0);
+    });
+    function release(e) {
+      if (!drag || !e.isPrimary) return;
+      const input = drag.nearest(e.clientX).label.querySelector('input');
+      drag.current.label.classList.remove('mx-touch');
+      drag = null;
+      track.classList.remove('mx-pressed');
+      if (e.type === 'pointerup' && !track.closest('[inert],[hidden]') && !input.disabled && !input.checked) input.click();
+      else align('settle');
+    }
+    track.addEventListener('pointerup',release);
+    track.addEventListener('lostpointercapture',release);
+  }
+  setTheme('auto');
+  initTrack(document.getElementById('nav'));
+})();
+// Miuix WebUI · Apache-2.0
+(() => {
+  const emit = (el, type, detail) => el.dispatchEvent(new CustomEvent(type, {bubbles: true, detail}));
+  const clamp = (n, max) => Math.max(0, Math.min(n, max));
+
+  // Keep native click, label and keyboard activation; only take over horizontal drags.
+  document.addEventListener('pointerdown', e => {
+    const input = e.target.closest('.mx-switch:enabled');
+    if (!input || !e.isPrimary || e.button !== 0) return;
+    const sign = getComputedStyle(input).direction === 'rtl' ? -1 : 1;
+    const initial = input.checked ? 21 : 0;
+    let offset = initial, dragging = false;
+    input.setPointerCapture(e.pointerId);
+    input.onpointermove = move => {
+      const dx = (move.clientX - e.clientX) * sign;
+      if (!dragging) {
+        if (Math.abs(dx) < 4) return;
+        dragging = true;
+        input.classList.add('mx-dragging');
+      }
+      offset = clamp(initial + dx,21);
+      input.style.setProperty('--mx-drag',offset * sign + 'px');
+    };
+    input.onpointerup = input.onlostpointercapture = end => {
+      input.onpointermove = input.onpointerup = input.onlostpointercapture = null;
+      if (!dragging) return;
+      input.classList.remove('mx-dragging');
+      input.style.removeProperty('--mx-drag');
+      if (end.type !== 'pointerup') return;
+      // The following native click should toggle only if the thumb crossed halfway.
+      if ((offset >= 10.5) === input.checked) {
+        const suppress = event => event.preventDefault();
+        input.addEventListener('click',suppress,{once:true});
+        setTimeout(() => input.removeEventListener('click',suppress),0);
+      }
+    };
+  });
+})();
+
 (function () {
   'use strict';
 
@@ -213,10 +764,8 @@
   // 管理器底层不转义参数：页面只放行这个字符集；桥接脚本路径单独校验
   var SAFE = /^[A-Za-z0-9_.\-]+$/;
   var BRIDGE_PATH = /^\/data\/adb\/modules\/[A-Za-z0-9._-]+\/webui\.sh$/;
-  var UNIT = { QDISC_WATCH_SEC: ' 秒', MGLRU_MIN_TTL_MS: ' 毫秒' };
-  var LABEL = {};
   var counter = 0;
-  var state = { data: null, bridge: null, controls: {}, dirty: false, busy: false };
+  var state = { data: null };
 
   function $(id) { return document.getElementById(id); }
 
@@ -250,11 +799,13 @@
         on: function (event, handler) { if (event === 'exit') { child.onExit = handler; } },
         emit: function (event, arg) { if (event === 'exit' && child.onExit) { child.onExit(arg); } }
       };
+      const timeout = setTimeout(() => { delete window[name]; reject(new Error('读取超时，请刷新')); }, 15000);
       window[name] = child;
-      child.on('exit', function (code) { delete window[name]; resolve({ code: code, stdout: out, stderr: err }); });
+      child.on('exit', function (code) { clearTimeout(timeout); delete window[name]; resolve({ code: code, stdout: out, stderr: err }); });
       try {
         ksu.spawn('/system/bin/sh', JSON.stringify(argv), '{}', name);
       } catch (error) {
+        clearTimeout(timeout);
         delete window[name];
         reject(error);
       }
@@ -269,13 +820,16 @@
         return;
       }
       var name = '__k100pm_exec_' + (++counter);
+      const timeout = setTimeout(() => { delete window[name]; reject(new Error('读取超时，请刷新')); }, 15000);
       window[name] = function (errno, stdout, stderr) {
+        clearTimeout(timeout);
         delete window[name];
         resolve({ code: errno, stdout: stdout || '', stderr: stderr || '' });
       };
       try {
         ksu.exec('/system/bin/sh ' + argv.join(' '), '{}', name);
       } catch (error) {
+        clearTimeout(timeout);
         delete window[name];
         reject(error);
       }
@@ -284,7 +838,7 @@
 
   function run(argv) {
     return spawn(argv).then(function (result) {
-      if (result.code !== 0) { throw new Error(result.stderr.trim() || ('退出码 ' + result.code)); }
+      if (result.code !== 0) { throw new Error(result.stderr.trim() || result.stdout.trim() || ('退出码 ' + result.code)); }
       return result.stdout;
     });
   }
@@ -300,166 +854,188 @@
     return dir + '/webui.sh';
   }
 
-  // ---------- 控件 ----------
-  function collect() {
-    var nodes = document.querySelectorAll('[data-key]'), i;
-    for (i = 0; i < nodes.length; i++) { state.controls[nodes[i].getAttribute('data-key')] = nodes[i]; }
-  }
-
-  function paintSlider(key) {
-    var el = state.controls[key];
-    if (!el || el.type !== 'range') { return; }
-    var span = Number(el.max) - Number(el.min);
-    var percent = span > 0 ? (Number(el.value) - Number(el.min)) / span * 100 : 100;
-    el.style.setProperty('--p', percent + '%');
-    $('v-' + key).textContent = el.value + (UNIT[key] || '');
-  }
-
-  function paintPicker(key, value) {
-    var el = state.controls[key];
-    el.setAttribute('data-value', value);
-    el.textContent = LABEL[value] || value || '未设置';
-    if (!value || (state.data.schema[key].options.indexOf(value) < 0)) { el.textContent = '未识别（' + (value || '空') + '）'; }
-  }
-
-  function showValue(key, value) {
-    var el = state.controls[key], schema = state.data.schema[key];
-    if (value === undefined || value === null) { value = ''; }
-    if (schema.type === 'bool') {
-      el.checked = value === '1';
-    } else if (el.type === 'range') {
-      el.min = schema.min; el.max = schema.max; el.step = schema.step; el.value = value;
-      paintSlider(key);
-    } else {
-      if (value === '' && schema.options.indexOf('none') >= 0) { value = 'none'; }
-      paintPicker(key, value);
+  const bridge = findBridge();
+  const controls = [...document.querySelectorAll('[data-key]')];
+  const call = (...args) => run([bridge, ...args]);
+  const text = (id, value) => { $(id).textContent = value == null || value === '' ? '—' : value; };
+  const available = v => v != null && v !== '' && Number.isFinite(Number(v));
+  let current = 'home', busy = false, timer, disk, selected = '', latest;
+  function rows(id, pairs) {
+    const box = $(id);
+    box.replaceChildren();
+    for (const [label, value, percent] of pairs) {
+      if (box.childElementCount) {
+        const rule = document.createElement('hr');
+        rule.className = 'mx-divider';
+        box.append(rule);
+      }
+      const row = document.createElement('div');
+      row.className = 'mx-row';
+      const name = document.createElement('span'), item = document.createElement('span');
+      name.className = 'mx-grow';
+      name.textContent = label;
+      item.className = 'mx-value';
+      item.textContent = value == null || value === '' ? '—' : value;
+      row.append(name, item);
+      box.append(row);
+      if (available(percent)) {
+        const meter = document.createElement('div');
+        meter.className = 'meter';
+        const bar = document.createElement('i');
+        bar.style.width = Math.max(0,Math.min(100,percent)) + '%';
+        meter.append(bar);
+        box.append(meter);
+      }
     }
   }
-
-  function valueOf(key) {
-    var el = state.controls[key];
-    if (state.data.schema[key].type === 'bool') { return el.checked ? '1' : '0'; }
-    if (el.type === 'range') { return el.value; }
-    var value = el.getAttribute('data-value');
-    return value === null ? '' : value;
+  function renderHome(data, stats) {
+    const s = data.status;
+    for (const input of controls) input.checked = String(data.config[input.dataset.key]) === '1';
+    text('tcp',s.tcp_congestion_control?.toUpperCase());
+    text('io',[...new Set(Object.values(s.io_scheduler || {}))].join(' / ').toUpperCase());
+    const scx = stats?.scx || {};
+    const queues = Object.entries(s.fq || {});
+    const net = queues.length ? queues.map(([k,v])=>[k,v]) : [['网络队列',null]];
+    rows('facts', [...net, ['休眠前同步',({'1':'开启','0':'关闭'})[s.sync_on_suspend]],
+      ['sched_ext',scx.state === 'enabled' ? scx.ops || '已启用' : scx.state === 'disabled' ? '未启用' : scx.state],
+      ['NTFS3',stats?.ntfs3 == null ? null : stats.ntfs3 ? '已注册' : '未注册']]);
+    text('kernel',s.kernel);
   }
-
-  function markDirty() {
-    state.dirty = true;
-    $('save').disabled = false;
+  function duration(t) {
+    if (!available(t)) return '—';
+    if (t < 60) return Math.floor(t) + ' 秒';
+    return (t >= 3600 ? Math.floor(t/3600) + ' 时 ' : '') + Math.floor(t%3600/60) + ' 分';
   }
-
-  // ---------- 状态卡片 ----------
-  function joinMap(map) {
-    var out = [], key;
-    for (key in map) { out.push(key + '：' + map[key]); }
-    return out.length ? out.join('，') : '无';
+  function renderSleep(s) {
+    const marked = available(s.elapsed);
+    text('scope',marked ? '已观察 ' + duration(s.elapsed) : '本次开机 · 硬件休眠');
+    text('duration',duration(s.suspend_sec));
+    text('battery',(marked ? '硬件休眠 · ' : '') + (available(s.drain)
+      ? (s.drain < 0 ? '电量增加 ' : '电量下降 ') + Math.abs(s.drain) + '%'
+      : '剩余电量 ' + (available(s.battery) ? s.battery + '%' : '—')));
+    text('mark', marked ? '重新开始观察' : '开始观察');
+    text('hint', marked ? '重新开始将替换本次记录。重启后失效。' : '息屏前开始，亮屏后回来查看。无需保持页面打开。');
+    const ratio = marked && s.elapsed > 0 && available(s.suspend_sec) && s.suspend_sec <= s.elapsed ? s.suspend_sec / s.elapsed * 100 : null;
+    const pairs = [['休眠成功',s.success],['休眠失败',s.fail],['进程冻结失败',s.failed_freeze],['开机后最近失败设备',s.last_failed_dev]];
+    if (ratio != null) pairs.unshift(['观察期休眠占比', ratio.toFixed(1)+'%',ratio]);
+    rows('report',pairs);
+    const items = s.wakeups || [];
+    const max = Math.max(1,...items.map(x=>x.count));
+    rows('wakeups',items.length ? items.map(x=>[x.name,x.count,100*x.count/max]) : [['暂无可用记录',null]]);
   }
-
-  function renderStatus(status) {
-    $('st-kernel').textContent = status.kernel || '未知';
-    $('st-tcp').textContent = status.tcp_congestion_control || '未知';
-    $('st-fq').textContent = joinMap(status.fq);
-    $('st-io').textContent = joinMap(status.io_scheduler);
-    $('st-zram').textContent = status.zram_primary || '未知';
+  function micros(ns) {
+    if (!available(ns)) return '—';
+    return ns >= 1000000 ? (ns/1000000).toFixed(2)+' ms' : (ns/1000).toFixed(1)+' μs';
   }
-
-  // ---------- 读取 / 保存 / 恢复默认 ----------
-  function load() {
-    return run([state.bridge, 'get']).then(function (text) {
-      state.data = JSON.parse(text);
-      $('subtitle').textContent = state.data.module.name + ' v' + state.data.module.version;
-      renderStatus(state.data.status);
-      Object.keys(state.controls).forEach(function (key) { showValue(key, state.data.config[key]); });
-      state.dirty = false;
-      $('save').disabled = true;
-    });
-  }
-
-  function save() {
-    if (state.busy || !state.data) { return; }
-    var changes = [], key;
-    for (key in state.controls) {
-      if (valueOf(key) !== String(state.data.config[key])) { changes.push([key, valueOf(key)]); }
+  function graph() {
+    if (!disk) return;
+    const size = Number($('size').value);
+    text('kib',size);
+    // ADIOS 3.3.0 latency_model_predict uses a 4096-byte threshold.
+    function estimate(kind, kib) {
+      const base = disk[kind+'_base'], slope = disk[kind+'_slope'];
+      return available(base) && available(slope) ? +base + Math.max(kib-4,0)*slope : null;
     }
-    state.busy = true;
-    $('save').disabled = true;
-    var chain = Promise.resolve();
-    changes.forEach(function (change) {
-      chain = chain.then(function () { return run([state.bridge, 'set', change[0], change[1]]); });
-    });
-    chain.then(function () { return run([state.bridge, 'apply']); })
-      .then(function () {
-        var reboot = changes.some(function (change) { return state.data.schema[change[0]].requires_reboot; });
-        toast(reboot ? '已保存并应用，部分设置重启后生效' : '已保存并立即应用');
-      })
-      .catch(function (error) { toast('保存失败：' + error.message); })
-      .then(function () { return load(); })
-      .then(function () { state.busy = false; }, function () { state.busy = false; });
-  }
-
-  function resetDefaults() {
-    if (!state.data) { return; }
-    Object.keys(state.controls).forEach(function (key) { showValue(key, state.data.defaults[key]); });
-    markDirty();
-    toast('已恢复为默认值，点「保存并立即应用」生效');
-  }
-
-  // ---------- 底部选择面板 ----------
-  function openSheet(key) {
-    var schema = state.data.schema[key];
-    var holder = $('sheet-opts');
-    $('sheet-title').textContent = state.controls[key].parentNode.querySelector('.t').textContent;
-    holder.textContent = '';
-    schema.options.forEach(function (option) {
-      var button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'opt';
-      button.setAttribute('role', 'radio');
-      button.setAttribute('aria-checked', String(valueOf(key) === option));
-      button.textContent = LABEL[option] || option;
-      button.onclick = function () {
-        paintPicker(key, option);
-        closeSheet();
-        markDirty();
-      };
-      holder.appendChild(button);
-    });
-    $('sheet').hidden = false;
-  }
-
-  function closeSheet() { $('sheet').hidden = true; }
-
-  // ---------- 启动 ----------
-  function start() {
-    collect();
-    if (!ksu) {
-      $('subtitle').textContent = '当前环境不是 KernelSU 管理器';
-      $('st-kernel').textContent = '请手动修改 config.conf';
-      return;
+    const peak = Math.max(1,estimate('read',512),estimate('write',512));
+    for (const kind of ['read','write']) {
+      text(kind,micros(estimate(kind,size)));
+      const y = kib => 89 - 87*estimate(kind,kib)/peak;
+      $(kind+'Line').setAttribute('d',estimate(kind,size) == null ? '' : 'M0 '+y(4)+' L300 '+y(512));
     }
-    state.bridge = findBridge();
-    Object.keys(state.controls).forEach(function (key) {
-      var el = state.controls[key];
-      if (el.type === 'checkbox') { el.onchange = markDirty; }
-      else if (el.type === 'range') { el.oninput = function () { paintSlider(key); markDirty(); }; }
-      else { el.onclick = function () { openSheet(key); }; }
-    });
-    $('save').onclick = save;
-    $('reset').onclick = resetDefaults;
-    $('sheet-mask').onclick = closeSheet;
-    $('sheet-cancel').onclick = closeSheet;
-    window.addEventListener('scroll', function () {
-      $('top').className = window.scrollY > 8 ? 'scrolled' : '';
-    }, { passive: true });
-    window.onbeforeunload = function () { if (state.dirty) { return true; } };
-    load().catch(function (error) {
-      $('subtitle').textContent = '读取失败';
-      $('st-kernel').textContent = error.message;
-    });
+    $('cursor').setAttribute('d','M'+300*(size-4)/508+' 0V90');
   }
-
-  start();
+  function renderStorage(disks) {
+    const active = disks.filter(d=>d.scheduler === 'adios');
+    disk = active.find(d=>d.name === selected) || active[0];
+    $('model').hidden = !disk;
+    $('empty').hidden = !!disk;
+    const devices = $('device');
+    if (!disk) { devices.replaceChildren(); return; }
+    selected = disk.name;
+    const key = active.map(d=>d.name).join(',');
+    if (devices.dataset.disks !== key || !devices.childElementCount) {
+      devices.dataset.disks = key;
+      devices.replaceChildren();
+      for (const d of active) {
+        const btn = document.createElement('button');
+        btn.textContent = d.name;
+        btn.onclick = () => { selected = d.name; renderStorage(latest.disks); };
+        devices.append(btn);
+      }
+    }
+    for (const btn of devices.children) {
+      const on = btn.textContent === selected;
+      btn.className = on ? 'mx-btn mx-primary' : 'mx-btn';
+      btn.setAttribute('aria-pressed',String(on));
+    }
+    const batch = String(disk.batch || '').match(/Total\s*:\s*(\d+)/i);
+    rows('diskinfo',[['调度器',disk.version || 'ADIOS'],['目标读取延迟',micros(disk.read_target)],
+      ['目标写入延迟',micros(disk.write_target)],['最大批量',batch?.[1] ?? disk.batch]]);
+    graph();
+  }
+  function message(msg) {
+    $('notice').hidden = !msg;
+    text('notice',msg);
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (!busy && !document.hidden && current === 'storage' && ksu)
+      timer = setTimeout(()=>refresh('stats',true),5000);
+  }
+  function lock(on) {
+    busy = on;
+    $('refresh').disabled = on;
+    $('mark').disabled = on || !ksu || !latest;
+    for (const input of controls) input.disabled = on || !state.data;
+  }
+  async function refresh(action='stats',quiet=false) {
+    if (busy) return;
+    if (!ksu) { message('请在 KernelSU 中打开'); return; }
+    clearTimeout(timer);
+    lock(true);
+    let error = '';
+    try {
+      if (!quiet) {
+        state.data = null;
+        try { state.data = JSON.parse(await call('get')); }
+        catch(e) { error = e.message; }
+      }
+      try {
+        latest = JSON.parse(await call(action));
+        renderSleep(latest.sleep);
+        renderStorage(latest.disks);
+      } catch(e) { error = e.message; }
+      if (state.data) renderHome(state.data, latest);
+      message(error ? '刷新失败，已显示的数据可能过期。' + error : '');
+    } finally { lock(false); schedule(); }
+  }
+  for (const input of controls) input.onchange = async () => {
+    lock(true);
+    const key = input.dataset.key;
+    let warning = '';
+    try {
+      await call('set',key,input.checked ? '1' : '0');
+      warning = (await call('apply',key)).trim();
+    } catch(e) { warning = '设置未完全应用。' + e.message; }
+    finally {
+      lock(false);
+      await refresh();
+      if (warning) { message(warning); toast('请检查运行状态'); }
+    }
+  };
+  $('nav').onchange = e => {
+    current = e.target.value;
+    for (const id of ['home','sleep','storage']) $(id).hidden = id !== current;
+    text('title',({home:'Meridian',sleep:'休眠',storage:'存储'})[current]);
+    document.querySelector('main').scrollTop=0;
+    if (current !== 'home') refresh('stats',true);
+    schedule();
+  };
+  $('mark').onclick = () => refresh('mark');
+  $('refresh').onclick = () => refresh();
+  $('size').oninput = graph;
+  document.addEventListener('visibilitychange',()=>{ schedule(); if (!document.hidden) refresh(); });
+  refresh();
 })();
 </script>
 </body>

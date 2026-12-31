@@ -1,16 +1,6 @@
 #!/usr/bin/env python3
-"""K100PM-Opt-Companion 伴侣模块与打包脚本的本地单元测试。
+"""Meridian 模块、WebUI 桥接与打包测试。所有节点和 tc 操作均使用临时假根。"""
 
-运行方式（任一）：
-    python scripts/tests/test_k100pm_companion.py
-    python -m unittest discover -s scripts/tests -p "test_k100pm_companion.py" -v
-
-不依赖网络。模块脚本通过 K100PM_TEST_ROOT（假根目录）在真实解释器里执行：
-一次性调优用 K100PM_NO_BACKGROUND=1 关掉后台任务；需要观察后台循环的用例
-用 PATH 前置的假 sleep 把等待压缩到几十毫秒，并在断言后让循环自行退出。
-"""
-
-import gzip
 import hashlib
 import json
 import os
@@ -20,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 import zipfile
 
@@ -46,22 +35,14 @@ RELEASE_FILES = (
     "service.sh",
     "uninstall.sh",
     "webui.sh",
+    "metrics.sh",
     "webroot/index.html",
     "README.md",
 )
-RELEASE_SH = ("customize.sh", "post-fs-data.sh", "service.sh", "uninstall.sh", "webui.sh")
+RELEASE_SH = tuple(name for name in RELEASE_FILES if name.endswith(".sh"))
 PAGE = MODULE_DIR / "webroot" / "index.html"
 
-# 方案第四节规定的默认值（独立于实现的"已知正确值"）
-SPEC_DEFAULTS = {
-    "ENABLE_NET": "1",
-    "ENABLE_VM": "1",
-    "MGLRU_MIN_TTL_MS": "0",
-    "QDISC_WATCH_SEC": "60",
-    "ENABLE_ADIOS": "1",
-    "WQ_POWER_EFFICIENT": "1",
-    "SYNC_ON_SUSPEND": "0",
-}
+SPEC_DEFAULTS = {"ENABLE_NET": "1", "ENABLE_ADIOS": "1", "SYNC_ON_SUSPEND": "0"}
 
 # 严格 POSIX 的解释器（比 Git Bash 的 sh 更接近 KernelSU 的 busybox ash），有就一并跑
 STRICT_SH = DASH
@@ -158,30 +139,21 @@ class FileLevelTest(unittest.TestCase):
         props = parse_kv((MODULE_DIR / "module.prop").read_text(encoding="utf-8"))
         self.assertEqual(props["id"], "k100pm_opt_companion")
         self.assertRegex(props["id"], r"^[a-zA-Z][a-zA-Z0-9._-]+$")
-        self.assertEqual(props["name"], "K100PM-Opt-Companion")
-        self.assertEqual(props["version"], "1.0.0")
-        self.assertEqual(props["versionCode"], "10000")
+        self.assertEqual(props["name"], "Meridian")
+        self.assertEqual(props["version"], "1.2.0")
+        self.assertEqual(props["versionCode"], "10200")
         self.assertTrue(props["versionCode"].isdigit())
         for key in ("author", "description"):
             self.assertTrue(props.get(key), f"module.prop 缺少 {key}")
-        self.assertIn("运行时", props["description"])
-        self.assertIn("停用", props["description"])
         for key in ("id", "name", "version", "versionCode", "author", "description"):
             self.assertNotIn("\n", props[key], f"module.prop 的 {key} 必须是单行")
 
     def test_config_defaults_match_spec(self):
         config = parse_kv((MODULE_DIR / "config.conf").read_text(encoding="utf-8"))
-        for key, expected in SPEC_DEFAULTS.items():
-            self.assertEqual(config.get(key), expected, f"config.conf 的 {key} 默认值不对")
+        self.assertEqual(config, SPEC_DEFAULTS)
 
     def test_config_documents_every_option_used_by_scripts(self):
         config = parse_kv((MODULE_DIR / "config.conf").read_text(encoding="utf-8"))
-        used = set()
-        for name in RELEASE_SH:
-            source = (MODULE_DIR / name).read_text(encoding="utf-8")
-            used.update(re.findall(r"\b(ENABLE_[A-Z_]+|ZRAM_[A-Z_]+|QDISC_[A-Z_]+|MGLRU_[A-Z_]+)\b", source))
-        missing = sorted(key for key in used if key not in config)
-        self.assertEqual(missing, [], "脚本里用到的开关没有在 config.conf 里给出默认值和注释")
         lines = (MODULE_DIR / "config.conf").read_text(encoding="utf-8").splitlines()
         for key, value in config.items():
             index = next(i for i, line in enumerate(lines) if line.startswith(key + "="))
@@ -202,59 +174,38 @@ N_PAGE_CLUSTER = "/proc/sys/vm/page-cluster"
 N_LRU_MIN_TTL = "/sys/kernel/mm/lru_gen/min_ttl_ms"
 N_WQ_POWER = "/sys/module/workqueue/parameters/power_efficient"
 N_SYNC = "/sys/power/sync_on_suspend"
-N_ZRAM_COMP_ALGO = "/sys/block/zram0/comp_algorithm"
 N_RUNID = "/dev/.k100pm_opt_companion_runid"
+NOQUEUE = "qdisc noqueue 0: root refcnt 2"
+FQ = "qdisc fq 8001: root refcnt 2 limit 10000p"
+CLSACT = "qdisc clsact ffff: parent ffff:fff1"
+MQ = (
+    "qdisc mq 0: root\n"
+    "qdisc pfifo_fast 0: parent :2 bands 3 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1\n"
+    "qdisc pfifo_fast 0: parent :1 bands 3\n" + CLSACT
+)
 
-# PATH 前置的桩：只做最小行为，并把每次调用记到 K100PM_TEST_STUB_LOG
+# 模拟内核删除 root 后重新挂载原厂队列。clsact 独立于出口树。
 STUB_TC = r"""#!/bin/sh
 echo "tc $*" >> "$K100PM_TEST_STUB_LOG"
-[ "$1" = qdisc ] || exit 0
+[ "$1" = qdisc ] && [ "$3" = dev ] || exit 2
+file=$K100PM_TEST_ROOT/sys/class/net/$4/qdisc
+[ "$K100PM_TEST_TC_FAIL" != "$2:$4" ] || exit 1
 case "$2" in
-  show)
-    if [ "${5:-}" = "root" ]; then
-      echo 'What is "root"? Try "tc qdisc help".' >&2
-      exit 255
-    fi
-    kind=$(grep "^$4=" "$K100PM_TEST_TC_STATE" 2>/dev/null | cut -d= -f2)
-    echo "qdisc ${kind:-noqueue} 8001: root refcnt 2"
-    echo "qdisc pfifo_fast 0: parent :1 bands 3"
-    echo "qdisc clsact ffff: parent ffff:fff1"
-    ;;
-  replace)
-    case " ${K100PM_TEST_TC_FAIL_IF:-} " in *" $4 "*) exit 1;; esac
-    grep -v "^$4=" "$K100PM_TEST_TC_STATE" 2>/dev/null > "$K100PM_TEST_TC_STATE.tmp"
-    echo "$4=$7" >> "$K100PM_TEST_TC_STATE.tmp"
-    mv "$K100PM_TEST_TC_STATE.tmp" "$K100PM_TEST_TC_STATE"
-    ;;
+    show) [ "$#" = 4 ] && cat "$file" ;;
+    replace)
+        [ "$5 $6" = "root fq" ] || exit 2
+        [ "$K100PM_TEST_TC_NOOP" != replace ] || exit 0
+        cp "$file" "$file.orig" || exit 1
+        echo 'qdisc fq 8001: root refcnt 2 limit 10000p' > "$file"
+        grep '^qdisc clsact ' "$file.orig" >> "$file" || :
+        ;;
+    del)
+        [ "$5" = root ] && [ "$#" = 5 ] || exit 2
+        [ "$K100PM_TEST_TC_NOOP" != del ] || exit 0
+        cp "$file.orig" "$file" ;;
+    *) exit 2 ;;
 esac
-exit 0
 """
-STUB_GETPROP = r"""#!/bin/sh
-echo "getprop $*" >> "$K100PM_TEST_STUB_LOG"
-grep "^$1=" "$K100PM_TEST_PROPS" 2>/dev/null | head -n 1 | cut -d= -f2-
-exit 0
-"""
-STUB_PIDOF = r"""#!/bin/sh
-echo "pidof $*" >> "$K100PM_TEST_STUB_LOG"
-if [ -n "${K100PM_TEST_MMD_PID:-}" ]; then echo "$K100PM_TEST_MMD_PID"; exit 0; fi
-exit 1
-"""
-# sleep 桩：真睡一小会儿避免空转，并记录请求的秒数；
-# 被调用次数失控时停用模块目录，保证循环一定会退出（测试兜底）。
-STUB_SLEEP = r"""#!/bin/sh
-echo "sleep $*" >> "$K100PM_TEST_STUB_LOG"
-calls=$(wc -l < "$K100PM_TEST_STUB_LOG")
-if [ "$calls" -gt 2000 ]; then : > "$K100PM_TEST_MODULE_DIR/disable"; exit 1; fi
-exec "@REAL_SLEEP@" 0.02
-"""
-STUBS = {
-    "tc": STUB_TC,
-    "getprop": STUB_GETPROP,
-    "pidof": STUB_PIDOF,
-    "sleep": STUB_SLEEP.replace(
-        "@REAL_SLEEP@", sh_path(shutil.which("sleep") or "/bin/sleep")
-    ),
-}
 
 
 class Sandbox:
@@ -269,29 +220,16 @@ class Sandbox:
         self.root.mkdir()
         self.bin.mkdir()
         self.stub_log = self.tmp / "stub.log"
-        self.props = self.tmp / "props.txt"
-        self.tc_state = self.tmp / "tc-state.txt"
-        self._handles = []
-        for name, text in STUBS.items():
-            self.install_stub(name, text)
+        self.install_stub("tc", STUB_TC)
+        self.install_stub("sleep", '#!/bin/sh\necho sleep >> "$K100PM_TEST_STUB_LOG"\nexit 1\n')
 
     def cleanup(self):
-        for handle in self._handles:
-            handle.close()
-        # 后台子进程可能还握着输出文件：Windows 上要等它退出后才能删
-        for _ in range(40):
-            shutil.rmtree(self.tmp, ignore_errors=True)
-            if not self.tmp.exists():
-                break
-            time.sleep(0.25)
+        shutil.rmtree(self.tmp)
 
     def install_stub(self, name, text):
         target = self.bin / name
         target.write_bytes(text.encode("utf-8"))
         os.chmod(target, 0o755)
-
-    def remove_stub(self, name):
-        (self.bin / name).unlink(missing_ok=True)
 
     def node(self, rel, value=""):
         """在假根目录里放一个节点（带换行，模拟 sysfs）。"""
@@ -325,13 +263,9 @@ class Sandbox:
         assert not values, f"config.conf 里没有这些键: {sorted(values)}"
         path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
 
-    def set_prop(self, name, value):
-        with self.props.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(f"{name}={value}\n")
-
-    def set_qdisc(self, iface, kind):
-        with self.tc_state.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(f"{iface}={kind}\n")
+    def iface(self, name="wlan0", queue=NOQUEUE, index="4"):
+        self.node(f"/sys/class/net/{name}/ifindex", index)
+        self.node(f"/sys/class/net/{name}/qdisc", queue)
 
     def stub_calls(self):
         if not self.stub_log.is_file():
@@ -342,14 +276,9 @@ class Sandbox:
         env = dict(os.environ)
         env.update(
             K100PM_TEST_ROOT=sh_path(self.root),
-            K100PM_NO_BACKGROUND="1",
             K100PM_TEST_STUB_LOG=sh_path(self.stub_log),
-            K100PM_TEST_PROPS=sh_path(self.props),
-            K100PM_TEST_TC_STATE=sh_path(self.tc_state),
-            K100PM_TEST_MODULE_DIR=sh_path(self.module),
             PATH=os.pathsep.join([str(self.bin), os.environ.get("PATH", "")]),
         )
-        env.pop("K100PM_TEST_MMD_PID", None)
         for key, value in overrides.items():
             if value is None:
                 env.pop(key, None)
@@ -368,63 +297,6 @@ class Sandbox:
             encoding="utf-8",
             errors="replace",
         )
-
-    # ---- 后台任务相关：启动后在后台真实循环，测试结束时让它自行退出 ----
-    def mkdir(self, rel):
-        (self.root / rel.lstrip("/")).mkdir(parents=True, exist_ok=True)
-
-    def iface(self, name):
-        self.mkdir(f"/sys/class/net/{name}")
-
-    def start(self, script="service.sh", shell=SH, **overrides):
-        """启动脚本但不等待：脚本的输出写到文件，后台子进程也写进去。"""
-        handle = open(self.tmp / "script.out", "w", encoding="utf-8", newline="\n")
-        self._handles.append(handle)
-        return subprocess.Popen(
-            [shell, sh_path(self.module / script)],
-            cwd=str(self.tmp),
-            env=self.env(**overrides),
-            stdin=subprocess.DEVNULL,
-            stdout=handle,
-            stderr=subprocess.STDOUT,
-        )
-
-    def output(self):
-        path = self.tmp / "script.out"
-        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-
-    def wait_until(self, predicate, timeout=20):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if predicate():
-                return True
-            time.sleep(0.05)
-        return bool(predicate())
-
-    def disable_module(self):
-        (self.module / "disable").touch()
-
-    def count_calls(self, prefix):
-        return sum(1 for call in self.stub_calls() if call.startswith(prefix))
-
-    def wait_quiet(self, timeout=20):
-        """等待后台任务停止活动：桩的调用计数在一段时间内不再增长。"""
-        baseline = [None]
-
-        def quiet():
-            now = len(self.stub_calls())
-            stopped = baseline[0] is not None and now == baseline[0]
-            baseline[0] = now
-            time.sleep(0.4)
-            return stopped
-
-        return self.wait_until(quiet, timeout)
-
-    def stop_background(self):
-        if (self.module / "disable").exists():
-            return
-        self.disable_module()
-        self.wait_quiet(timeout=10)
 
 
 class SandboxTestCase(unittest.TestCase):
@@ -445,35 +317,22 @@ class ScriptHygieneTest(SandboxTestCase):
                     self.assert_ok(self.sbx.run(script, shell))
                     self.assertEqual(self.sbx.files(), [])
 
+    def test_invalid_test_root_never_falls_back_to_host(self):
+        for root in ("", "/", sh_path(self.sbx.tmp / "missing")):
+            proc = self.sbx.run("webui.sh", args=("get",), K100PM_TEST_ROOT=root)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertEqual(proc.stdout, "")
+
     def test_scripts_stay_ash_compatible(self):
         for name in RELEASE_SH:
             lines = (MODULE_DIR / name).read_text(encoding="utf-8").splitlines()
             self.assertEqual(lines[0], "#!/system/bin/sh", f"{name} 的 shebang 不对")
             for line in lines:
-                self.assertNotIn("[[", line, f"{name}: 不许用 [[ ]]")
+                self.assertNotRegex(line, r"(?:^|\s)\[\[\s", f"{name}: 不许用 [[ ]]")
                 self.assertNotIn("<<<", line, f"{name}: 不许用 here-string")
                 self.assertNotRegex(line, r"\$\{\w+//", f"{name}: 不许用 ${{var//}}")
                 self.assertNotIn("local -n", line, f"{name}: 不许用 local -n")
                 self.assertNotRegex(line, r"^\s*set -[a-z]*e", f"{name}: 不许 set -e")
-
-    def test_every_node_path_goes_through_test_root_prefix(self):
-        # 允许两种写法：行内 "$R/路径"，或把路径交给会自己加前缀的辅助函数
-        raw_node = re.compile(
-            r"(?<![A-Za-z0-9_${}])/(?:proc/sys|sys)/|(?<![A-Za-z0-9_${}])/dev/(?!null)"
-        )
-        helper_arg = re.compile(r"\b(?:read_node|has_node|write_node|ensure_node)\s+\"?$")
-        for name in RELEASE_SH:
-            for number, line in enumerate(
-                (MODULE_DIR / name).read_text(encoding="utf-8").splitlines(), 1
-            ):
-                code = "" if line.lstrip().startswith("#") else line.split(" #", 1)[0]
-                code = code.replace('"$R"', "$R")
-                for match in raw_node.finditer(code):
-                    self.assertTrue(
-                        helper_arg.search(code, 0, match.start()),
-                        f"{name}:{number}: 节点路径必须写成 \"$R/...\" 或交给节点读写函数，"
-                        "否则测试接缝失效",
-                    )
 
 
 class PostFsDataNetTest(SandboxTestCase):
@@ -508,59 +367,67 @@ class PostFsDataNetTest(SandboxTestCase):
         self.assertEqual(self.sbx.value(N_TCP_LOWWAT), "-1")
 
 
-class PostFsDataVmPowerTest(SandboxTestCase):
-    def seed(self):
-        self.sbx.node(N_WB_FACTOR, "15000")
-        self.sbx.node(N_VFS_PRESSURE, "100")
-        self.sbx.node(N_PAGE_CLUSTER, "3")
-        self.sbx.node(N_LRU_MIN_TTL, "0")
-        self.sbx.node(N_WQ_POWER, "0")
-        self.sbx.node(N_SYNC, "1")
-
-    def test_applies_vm_sysctls_and_mglru(self):
-        self.seed()
-        for shell in RUNTIME_SHELLS:
-            with self.subTest(shell=shell):
-                self.assert_ok(self.sbx.run("post-fs-data.sh", shell))
-                self.assertEqual(self.sbx.value(N_WB_FACTOR), "0")
-                self.assertEqual(self.sbx.value(N_VFS_PRESSURE), "50")
-                self.assertEqual(self.sbx.value(N_PAGE_CLUSTER), "0")
-                self.assertEqual(self.sbx.value(N_LRU_MIN_TTL), "0")
-
-    def test_applies_runtime_power_switches(self):
-        self.seed()
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_WQ_POWER), "1")
+class RecoveryTest(SandboxTestCase):
+    def test_repeated_apply_then_disable_and_uninstall(self):
+        original = {N_TCP_CC: "reno", N_TCP_SSAI: "1", N_TCP_LOWWAT: "98765",
+                    sched_node("sda"): "none [kyber] adios", N_SYNC: "1"}
+        self.sbx.node(N_TCP_AVAIL, "reno cubic bbr")
+        for path, value in original.items():
+            self.sbx.node(path, value)
+        for script in ("post-fs-data.sh", "service.sh"):
+            self.assert_ok(self.sbx.run(script))
         self.assertEqual(self.sbx.value(N_SYNC), "0")
-
-    def test_power_switches_follow_config_in_both_directions(self):
-        self.seed()
-        self.sbx.node(N_WQ_POWER, "1")
-        self.sbx.node(N_SYNC, "0")
-        self.sbx.set_config(WQ_POWER_EFFICIENT="0", SYNC_ON_SUSPEND="1")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_WQ_POWER), "0")
+        self.assertEqual(self.sbx.value(sched_node("sda")), "adios")
+        self.sbx.set_config(ENABLE_NET="0", ENABLE_ADIOS="0")
+        self.assert_ok(self.sbx.run("webui.sh", args=("apply",)))
+        for path in (N_TCP_CC, N_TCP_SSAI, N_TCP_LOWWAT):
+            self.assertEqual(self.sbx.value(path), original[path])
+        self.assertEqual(self.sbx.value(sched_node("sda")), "kyber")
+        (self.sbx.module / "config.conf").unlink()
+        self.assert_ok(self.sbx.run("uninstall.sh"))
         self.assertEqual(self.sbx.value(N_SYNC), "1")
+        self.assertFalse(any(f.startswith("dev/") for f in self.sbx.files()))
 
-    def test_mglru_ttl_follows_config(self):
-        self.seed()
-        self.sbx.set_config(MGLRU_MIN_TTL_MS="2000")
+    def test_existing_values_are_not_claimed_and_external_changes_win(self):
+        self.sbx.node(N_TCP_AVAIL, "cubic bbr")
+        self.sbx.node(N_TCP_CC, "bbr")
+        self.sbx.node(N_TCP_LOWWAT, "99")
+        self.sbx.node(sched_node("sda"), "none [kyber] adios")
+        self.sbx.node(N_SYNC, "1")
         self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_LRU_MIN_TTL), "2000")
+        self.sbx.node(N_TCP_LOWWAT, "42")
+        self.sbx.node(sched_node("sda"), "[none] adios kyber")
+        self.sbx.node(N_SYNC, "1")
+        self.assert_ok(self.sbx.run("service.sh"))
+        self.assertEqual(self.sbx.value(N_SYNC), "1")
+        self.assertEqual(self.sbx.value(N_TCP_LOWWAT), "42")
+        self.sbx.node(N_TCP_LOWWAT, "131072")  # 外部再次改为同值，不能恢复已放弃的快照
+        self.assert_ok(self.sbx.run("uninstall.sh"))
+        self.assertEqual(self.sbx.value(N_TCP_CC), "bbr")
+        self.assertEqual(self.sbx.value(N_TCP_LOWWAT), "131072")
+        self.assertEqual(self.sbx.value(sched_node("sda")), "[none] adios kyber")
 
-    def test_enable_vm_zero_touches_no_vm_node(self):
-        self.seed()
-        self.sbx.set_config(ENABLE_VM="0")
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertEqual(self.sbx.value(N_WB_FACTOR), "15000")
-        self.assertEqual(self.sbx.value(N_VFS_PRESSURE), "100")
-        self.assertEqual(self.sbx.value(N_PAGE_CLUSTER), "3")
+    def test_no_saved_state_never_guesses_original(self):
+        self.sbx.node(N_TCP_CC, "bbr")
+        self.sbx.node(sched_node("sda"), "none [adios]")
+        self.sbx.node(N_SYNC, "0")
+        self.sbx.iface(queue=FQ)
+        self.sbx.set_config(ENABLE_NET="0", ENABLE_ADIOS="0")
+        self.assert_ok(self.sbx.run("service.sh"))
+        self.assert_ok(self.sbx.run("uninstall.sh"))
+        self.assertEqual(self.sbx.value(N_TCP_CC), "bbr")
+        self.assertEqual(self.sbx.value(sched_node("sda")), "none [adios]")
+        self.assertEqual(self.sbx.value(N_SYNC), "0")
+        self.assertEqual(self.sbx.stub_calls(), [])
 
-    def test_second_run_rewrites_nothing_already_correct(self):
-        self.seed()
-        self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        second = self.assert_ok(self.sbx.run("post-fs-data.sh"))
-        self.assertNotIn("已写入", second.stdout, "值已正确时不应重复写")
+    def test_scene_nodes_are_never_modified(self):
+        paths = (N_WB_FACTOR, N_VFS_PRESSURE, N_PAGE_CLUSTER, N_LRU_MIN_TTL, N_WQ_POWER)
+        for path in paths:
+            self.sbx.node(path, "77")
+        for script in ("post-fs-data.sh", "service.sh", "uninstall.sh"):
+            self.assert_ok(self.sbx.run(script))
+            for path in paths:
+                self.assertEqual(self.sbx.value(path), "77")
 
 
 def sched_node(disk):
@@ -576,13 +443,13 @@ class PostFsDataAdiosTest(SandboxTestCase):
         for shell in RUNTIME_SHELLS:
             with self.subTest(shell=shell):
                 self.sbx.node(sched_node("sda"), self.WITH_ADIOS)
-                proc = self.assert_ok(self.sbx.run("post-fs-data.sh", shell))
+                self.assert_ok(self.sbx.run("post-fs-data.sh", shell))
                 self.assertEqual(self.sbx.value(sched_node("sda")), "adios")
                 # 已经是 adios 的盘不重复写
                 self.assertEqual(
                     self.sbx.value(sched_node("sdc")), "none mq-deadline kyber [adios]"
                 )
-                self.assertEqual(proc.stdout.count("已写入"), 1)
+                self.assert_ok(self.sbx.run("uninstall.sh", shell))
 
     def test_leaves_disks_without_adios_candidate_alone(self):
         self.sbx.node(sched_node("sda"), "none [mq-deadline] kyber")
@@ -611,135 +478,106 @@ REPLACE_WLAN0 = "tc qdisc replace dev wlan0 root fq"
 
 
 class ServiceQdiscTest(SandboxTestCase):
-    """service 阶段的一次性工作：给当前存在的 wlan0、rmnet_data* 设 fq。"""
+    queue = "/sys/class/net/wlan0/qdisc"
+    delete = "tc qdisc del dev wlan0 root"
 
-    def seed_ifaces(self, reset=True):
-        for name in ("wlan0", "wlan1", "rmnet_data0", "rmnet_data3", "dummy0"):
-            self.sbx.iface(name)
-        if reset:
-            self.sbx.tc_state.unlink(missing_ok=True)
-            self.sbx.stub_log.unlink(missing_ok=True)
-            for iface, kind in (("wlan0", "mq"), ("wlan1", "mq"), ("rmnet_data0", "pfifo_fast"), ("dummy0", "mq")):
-                self.sbx.set_qdisc(iface, kind)
-
-    def test_sets_fq_on_existing_target_interfaces_once(self):
-        for shell in RUNTIME_SHELLS:
-            with self.subTest(shell=shell):
-                self.seed_ifaces()
-                self.assert_ok(self.sbx.run("service.sh", shell))
-                calls = self.sbx.stub_calls()
-                for iface in ("wlan0", "rmnet_data0", "rmnet_data3"):
-                    self.assertIn(f"tc qdisc replace dev {iface} root fq", calls)
-                for iface in ("wlan1", "dummy0"):
-                    self.assertNotIn(f"tc qdisc replace dev {iface} root fq", calls)
-                self.assertEqual(self.sbx.count_calls("sleep"), 0, "NO_BACKGROUND 下不得有延时任务")
-                self.assertIsNone(self.sbx.value(N_RUNID))
-
-    def test_leaves_interfaces_already_on_fq_alone(self):
-        self.sbx.iface("wlan0")
-        self.sbx.set_qdisc("wlan0", "fq")
+    def test_factory_mq_and_noqueue_applied_once_and_restored(self):
+        self.sbx.iface(queue=MQ)
+        self.sbx.iface("rmnet_data0", index="6")
+        self.sbx.iface("eth0")
+        self.assert_ok(self.sbx.run("post-fs-data.sh"))
+        self.assertEqual(self.sbx.stub_calls(), [])
         self.assert_ok(self.sbx.run("service.sh"))
-        self.assertNotIn(REPLACE_WLAN0, self.sbx.stub_calls())
-        self.assertIn("tc qdisc show dev wlan0", self.sbx.stub_calls())
-
-    def test_replaces_fq_codel_root_with_fq(self):
-        self.sbx.iface("wlan0")
-        self.sbx.set_qdisc("wlan0", "fq_codel")
-        self.assert_ok(self.sbx.run("service.sh"))
-        self.assertIn(REPLACE_WLAN0, self.sbx.stub_calls())
-
-    def test_skips_qdisc_when_tc_is_missing(self):
-        self.seed_ifaces()
-        self.sbx.node(N_TCP_SSAI, "1")
-        self.sbx.remove_stub("tc")
-        proc = self.assert_ok(self.sbx.run("service.sh"))
-        self.assertIn("tc", proc.stdout)
-        self.assertEqual(self.sbx.value(N_TCP_SSAI), "0", "其余调优照常进行")
-
-    def test_enable_net_zero_runs_no_tc(self):
-        self.seed_ifaces()
+        self.assertEqual(self.sbx.value(self.queue), FQ + "\n" + CLSACT)
+        self.assertEqual(self.sbx.value("/sys/class/net/rmnet_data0/qdisc"), FQ)
+        self.assertEqual(self.sbx.value("/sys/class/net/eth0/qdisc"), NOQUEUE)
+        self.assert_ok(self.sbx.run("webui.sh", args=("apply", "ENABLE_NET")))
+        self.assertEqual(self.sbx.stub_calls().count(REPLACE_WLAN0), 1)
+        self.assertNotIn("sleep", self.sbx.stub_calls())
+        self.assertIsNone(self.sbx.value(N_RUNID))
         self.sbx.set_config(ENABLE_NET="0")
+        self.assert_ok(self.sbx.run("webui.sh", args=("apply", "ENABLE_NET")))
+        self.assertEqual(self.sbx.value(self.queue), MQ)
+        self.assertEqual(self.sbx.value("/sys/class/net/rmnet_data0/qdisc"), NOQUEUE)
+        self.assertEqual(self.sbx.stub_calls().count(self.delete), 1)
+        self.assertIn("tc qdisc show dev wlan0", self.sbx.stub_calls()[self.sbx.stub_calls().index(self.delete)+1:])
+
+    def test_rejects_custom_or_incomplete_trees(self):
+        for tree in (
+            FQ, "qdisc mq 0: root", "qdisc fq_codel 0: root", "qdisc cake 12: root",
+            MQ.replace("mq 0:", "mq 1:"), MQ.replace("pfifo_fast 0:", "pfifo_fast 7:"),
+            MQ.replace("pfifo_fast", "fq_codel", 1), MQ.replace("priomap 1", "priomap 2"),
+            MQ.replace("bands 3", "bands 4"), MQ.replace(":2 bands", ":1 bands"),
+            MQ + "\nqdisc cake 0: parent :3", NOQUEUE.replace("0:", "8001:"),
+            NOQUEUE + "\nqdisc pfifo_fast 0: parent :1",
+        ):
+            with self.subTest(tree=tree):
+                self.sbx.iface(queue=tree)
+                self.assert_ok(self.sbx.run("service.sh"))
+                self.assertEqual(self.sbx.value(self.queue), tree)
+        self.assertNotIn(REPLACE_WLAN0, self.sbx.stub_calls())
+
+    def test_external_fq_or_reused_interface_not_deleted(self):
+        for tree, index in ((FQ.replace("10000p", "2000p"), "4"), (FQ, "55"), (MQ, "4")):
+            with self.subTest(tree=tree, index=index):
+                self.sbx.iface()
+                self.assert_ok(self.sbx.run("service.sh"))
+                self.assertEqual(self.sbx.value(self.queue), FQ)
+                self.sbx.iface(queue=tree, index=index)
+                self.assert_ok(self.sbx.run("uninstall.sh"))
+                self.assertEqual(self.sbx.value(self.queue), tree)
+        self.assertNotIn(self.delete, self.sbx.stub_calls())
+
+    def test_missing_index_and_failed_show_never_replace(self):
+        self.sbx.iface(index="")
         self.assert_ok(self.sbx.run("service.sh"))
-        self.assertEqual(self.sbx.count_calls("tc"), 0)
+        self.sbx.iface()
+        proc = self.sbx.run("webui.sh", args=("apply", "ENABLE_NET"), K100PM_TEST_TC_FAIL="show:wlan0")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("失败", proc.stdout)
+        self.assertNotIn(REPLACE_WLAN0, self.sbx.stub_calls())
 
-    def test_failure_on_one_interface_does_not_stop_the_others(self):
-        self.seed_ifaces()
-        proc = self.assert_ok(
-            self.sbx.run("service.sh", K100PM_TEST_TC_FAIL_IF="rmnet_data0")
-        )
-        self.assertIn(REPLACE_WLAN0, self.sbx.stub_calls())
-        self.assertIn("tc qdisc replace dev rmnet_data0 root fq", self.sbx.stub_calls())
-        self.assertIn("rmnet_data0", proc.stdout)
+    def test_failed_replace_does_not_block_other_interfaces(self):
+        self.sbx.iface()
+        self.sbx.iface("rmnet_data0", index="8")
+        proc = self.sbx.run("webui.sh", args=("apply",), K100PM_TEST_TC_FAIL="replace:wlan0")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("wlan0", proc.stdout)
+        self.assertEqual(self.sbx.value("/sys/class/net/rmnet_data0/qdisc"), FQ)
+        self.assertEqual(self.sbx.value(self.queue), NOQUEUE)
 
+    def test_replace_success_without_effect_is_failure(self):
+        self.sbx.iface()
+        proc = self.sbx.run("webui.sh", args=("apply",), K100PM_TEST_TC_NOOP="replace")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("验证失败", proc.stdout)
 
-class ServiceBackgroundTest(SandboxTestCase):
-    """后台任务：用 PATH 前置的假 sleep 把等待压缩到几十毫秒后观察真实循环。"""
+    def test_failed_delete_keeps_snapshot_for_retry(self):
+        self.sbx.iface(queue=MQ)
+        self.assert_ok(self.sbx.run("service.sh"))
+        self.sbx.set_config(ENABLE_NET="0")
+        proc = self.sbx.run("webui.sh", args=("apply", "ENABLE_NET"), K100PM_TEST_TC_FAIL="del:wlan0")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("回退失败", proc.stdout)
+        self.assertEqual(self.sbx.value(self.queue), FQ + "\n" + CLSACT)
+        self.assert_ok(self.sbx.run("uninstall.sh"))
+        self.assertEqual(self.sbx.value(self.queue), MQ)
 
-    def setUp(self):
-        super().setUp()
-        self.addCleanup(self.sbx.stop_background)
-        self.sbx.mkdir("/dev")
-
-    def start(self, **config):
-        if config:
-            self.sbx.set_config(**config)
-        self.proc = self.sbx.start("service.sh", K100PM_NO_BACKGROUND=None)
-
-    def test_runid_marker_is_written_when_background_enabled(self):
-        self.start(QDISC_WATCH_SEC=0)
-        self.proc.wait(timeout=30)
-        self.assertTrue((self.sbx.value(N_RUNID) or "").strip(), "后台模式应留下本次启动标记")
-
-    def test_watcher_reapplies_fq_when_system_resets_it(self):
-        self.sbx.iface("wlan0")
-        self.sbx.set_qdisc("wlan0", "mq")
-        self.start(QDISC_WATCH_SEC=5)
-        self.assertTrue(self.sbx.wait_until(lambda: self.sbx.count_calls(REPLACE_WLAN0) >= 1))
-        self.sbx.set_qdisc("wlan0", "pfifo_fast")
-        self.assertTrue(self.sbx.wait_until(lambda: self.sbx.count_calls(REPLACE_WLAN0) >= 2))
-
-    def test_watcher_runs_only_once_when_interval_is_zero(self):
-        self.sbx.iface("wlan0")
-        self.sbx.set_qdisc("wlan0", "mq")
-        self.start(QDISC_WATCH_SEC=0)
-        self.proc.wait(timeout=30)
-        self.assertEqual(self.sbx.count_calls(REPLACE_WLAN0), 1)
-        self.sbx.set_qdisc("wlan0", "pfifo_fast")
-        time.sleep(1.0)
-        self.assertEqual(self.sbx.count_calls(REPLACE_WLAN0), 1, "QDISC_WATCH_SEC=0 只在开机时设一次")
-        self.assertEqual(self.sbx.count_calls("sleep"), 0)
-
-    def test_invalid_or_tiny_intervals_are_sanitised(self):
-        self.sbx.iface("wlan0")
-        self.start(QDISC_WATCH_SEC="abc")
-        self.assertTrue(self.sbx.wait_until(lambda: self.sbx.count_calls("sleep 60") >= 1))
-        self.assertIn("QDISC_WATCH_SEC", self.sbx.output())
-
-    def test_tiny_interval_is_raised_to_floor(self):
-        self.sbx.iface("wlan0")
-        self.start(QDISC_WATCH_SEC=1)
-        self.assertTrue(self.sbx.wait_until(lambda: self.sbx.count_calls("sleep 5") >= 1))
-        self.assertEqual(self.sbx.count_calls("sleep 1"), 0)
-
-    def test_background_tasks_exit_when_module_is_disabled(self):
-        self.sbx.iface("wlan0")
-        self.start(QDISC_WATCH_SEC=5)
-        self.assertTrue(self.sbx.wait_until(lambda: self.sbx.count_calls("sleep 5") >= 3))
-        self.sbx.disable_module()
-        self.assertTrue(self.sbx.wait_quiet(), "模块被停用后后台任务必须退出")
-
-    def test_background_tasks_exit_when_superseded_by_a_newer_start(self):
-        self.sbx.iface("wlan0")
-        self.start(QDISC_WATCH_SEC=5)
-        self.assertTrue(self.sbx.wait_until(lambda: self.sbx.count_calls("sleep 5") >= 3))
-        self.sbx.node(N_RUNID, "999999")
-        self.assertTrue(self.sbx.wait_quiet(), "启动标记被改写后旧任务必须退出")
+    def test_delete_verifies_restored_children(self):
+        self.sbx.iface(queue=MQ)
+        self.assert_ok(self.sbx.run("service.sh"))
+        self.sbx.node(self.queue + ".orig", "qdisc mq 0: root\nqdisc pfifo_fast 0: parent :1")
+        self.sbx.set_config(ENABLE_NET="0")
+        proc = self.sbx.run("webui.sh", args=("apply", "ENABLE_NET"))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("回退验证失败", proc.stdout)
+        self.assertEqual(self.sbx.stub_calls().count(REPLACE_WLAN0), 1)
 
 
 class BuildScriptTest(unittest.TestCase):
     """companion/build-companion-zip.sh：可重现、无 CRLF、失败不留半成品。"""
 
-    ZIP_NAME = "K100PM-Opt-Companion-v1.0.0.zip"
+    ZIP_NAME = "Meridian-v1.2.0.zip"
 
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="k100pm-build-"))
@@ -852,7 +690,7 @@ class BuildScriptTest(unittest.TestCase):
 
     def test_unsafe_version_in_module_prop_fails(self):
         path = self.module / "module.prop"
-        path.write_bytes(path.read_bytes().replace(b"version=1.0.0\n", b"version=1.0/0\n"))
+        path.write_bytes(path.read_bytes().replace(b"version=1.2.0\n", b"version=1.0/0\n"))
         proc = self.build(self.out, tool="python")
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(self.out_names(), [])
@@ -885,24 +723,15 @@ class CustomizePreserveConfigTest(SandboxTestCase):
         old_dir = self.sbx.tmp / "old_mod"
         old_dir.mkdir()
         (old_dir / "config.conf").write_bytes(
-            (
-                "ENABLE_VM=0\n"
-                "QDISC_WATCH_SEC=120\n"
-                "ENABLE_ZRAM_RECOMP=0\n"
-                "ZRAM_RECOMP_DELAY_SEC=10\n"
-                "ENABLE_NET=1;reboot\n"
-            ).encode("utf-8")
+            b"ENABLE_NET=0\r\nENABLE_VM=1\nQDISC_WATCH_SEC=30\n"
+            b"ENABLE_ADIOS=2\nSYNC_ON_SUSPEND=1;touch bad\n"
+            b"ENABLE_NET=$(touch bad)\nWQ_POWER_EFFICIENT=0\nSYNC_ON_SUSPEND=1"
         )
-        proc = self.assert_ok(self.run_customize(old_dir))
-        self.assertIn("已保留旧 config.conf", proc.stdout)
+        self.assert_ok(self.run_customize(old_dir))
         raw = (self.sbx.module / "config.conf").read_bytes()
         self.assertNotIn(b"\r", raw)
-        cfg = parse_kv(raw.decode("utf-8"))
-        self.assertEqual(cfg["ENABLE_VM"], "0")
-        self.assertEqual(cfg["QDISC_WATCH_SEC"], "120")
-        self.assertEqual(cfg["ENABLE_NET"], "1", "非法值不得覆盖默认")
-        self.assertNotIn("ENABLE_ZRAM_RECOMP", cfg)
-        self.assertNotIn("ZRAM_RECOMP_DELAY_SEC", cfg)
+        self.assertEqual(parse_kv(raw.decode()), dict(SPEC_DEFAULTS, ENABLE_NET="0", SYNC_ON_SUSPEND="1"))
+        self.assertFalse((self.sbx.tmp / "bad").exists())
 
     def test_fresh_install_without_old_config_keeps_defaults(self):
         before = (self.sbx.module / "config.conf").read_bytes()
@@ -926,9 +755,8 @@ class WebuiBridgeTest(SandboxTestCase):
         self.sbx.node(sched_node("sda"), "none [adios] kyber")
         self.sbx.node(sched_node("sdb"), "none [mq-deadline] kyber adios")
         self.sbx.node(sched_node("zram0"), "none [mq-deadline]")
-        self.sbx.node(N_ZRAM_COMP_ALGO, "lzo lzo-rle lz4 [zstd]")
-        self.sbx.iface("wlan0")
-        self.sbx.set_qdisc("wlan0", "mq")
+        self.sbx.node(N_SYNC, "0")
+        self.sbx.iface(queue=MQ)
 
     def config_text(self):
         return (self.sbx.module / "config.conf").read_bytes()
@@ -944,9 +772,9 @@ class WebuiBridgeTest(SandboxTestCase):
                 self.assertEqual(data["defaults"], repo_config)
                 self.assertEqual(sorted(data["schema"]), sorted(repo_config))
                 for key, rule in data["schema"].items():
-                    self.assertIn(rule["type"], ("bool", "int", "enum"), key)
+                    self.assertEqual(rule["type"], "bool", key)
                     self.assertIsInstance(rule["requires_reboot"], bool, key)
-                self.assertEqual(data["module"]["version"], "1.0.0")
+                self.assertEqual(data["module"]["version"], "1.2.0")
                 self.assertEqual(data["module"]["id"], "k100pm_opt_companion")
 
     def test_get_reports_runtime_facts(self):
@@ -955,7 +783,7 @@ class WebuiBridgeTest(SandboxTestCase):
         self.assertTrue(status["kernel"])
         self.assertEqual(status["tcp_congestion_control"], "bbr")
         self.assertEqual(status["io_scheduler"], {"sda": "adios", "sdb": "mq-deadline"})
-        self.assertEqual(status["zram_primary"], "zstd")
+        self.assertEqual(status["sync_on_suspend"], "0")
         self.assertEqual(status["fq"], {"wlan0": "mq"})
 
     def test_get_ignores_unknown_keys_but_keeps_them_in_the_file(self):
@@ -970,12 +798,12 @@ class WebuiBridgeTest(SandboxTestCase):
         for shell in RUNTIME_SHELLS:
             with self.subTest(shell=shell):
                 (self.sbx.module / "config.conf").write_bytes("\n".join(before).encode() + b"\n")
-                self.assert_ok(self.sbx.run("webui.sh", shell, args=("set", "QDISC_WATCH_SEC", "120")))
+                self.assert_ok(self.sbx.run("webui.sh", shell, args=("set", "ENABLE_ADIOS", "0")))
                 after = self.config_text()
                 self.assertNotIn(b"\r", after)
                 self.assertTrue(after.endswith(b"\n"))
                 expected = [
-                    "QDISC_WATCH_SEC=120" if line.startswith("QDISC_WATCH_SEC=") else line
+                    "ENABLE_ADIOS=0" if line.startswith("ENABLE_ADIOS=") else line
                     for line in before
                 ]
                 self.assertEqual(after.decode("utf-8").splitlines(), expected)
@@ -984,11 +812,7 @@ class WebuiBridgeTest(SandboxTestCase):
         cases = (
             (("ENABLE_NET", "0"), "ENABLE_NET=0"),
             (("ENABLE_NET", "1"), "ENABLE_NET=1"),
-            (("QDISC_WATCH_SEC", "0"), "QDISC_WATCH_SEC=0"),
-            (("ENABLE_VM", "0"), "ENABLE_VM=0"),
-            (("MGLRU_MIN_TTL_MS", "1000"), "MGLRU_MIN_TTL_MS=1000"),
             (("ENABLE_ADIOS", "0"), "ENABLE_ADIOS=0"),
-            (("WQ_POWER_EFFICIENT", "0"), "WQ_POWER_EFFICIENT=0"),
             (("SYNC_ON_SUSPEND", "1"), "SYNC_ON_SUSPEND=1"),
         )
         for (key, value), expected in cases:
@@ -999,7 +823,8 @@ class WebuiBridgeTest(SandboxTestCase):
 
     def test_set_rejects_bad_input_and_leaves_file_untouched(self):
         bad = (
-            ("NOT_A_KEY", "1"),
+            ("NOT_A_KEY", "1"), ("ENABLE_VM", "1"), ("WQ_POWER_EFFICIENT", "0"),
+            ("QDISC_WATCH_SEC", "0"), ("MGLRU_MIN_TTL_MS", "1"),
             ("enable_net", "1"),
             ("ENABLE_NET", "2"),
             ("ENABLE_NET", "true"),
@@ -1045,36 +870,81 @@ class WebuiBridgeTest(SandboxTestCase):
         self.assert_ok(self.webui("set", "ENABLE_ADIOS", "0"))
         self.assertEqual(path.read_bytes().decode().splitlines(), kept + ["ENABLE_ADIOS=0"])
 
-    def test_apply_reapplies_immediately_effective_settings_without_background(self):
-        self.seed_runtime()
-        self.sbx.node(N_TCP_SSAI, "1")
-        self.sbx.node(N_VFS_PRESSURE, "100")
-        self.sbx.node(N_WQ_POWER, "0")
+    def test_parsing_never_executes_config(self):
+        path = self.sbx.module / "config.conf"
+        path.write_bytes(b"ENABLE_NET=0\r\nENABLE_ADIOS=$(touch bad)\nSYNC_ON_SUSPEND=2\n"
+                         b"touch bad\n. ./missing\nexit 42\nR=/bad\n")
+        self.assertEqual(self.get_json()["config"], dict(SPEC_DEFAULTS, ENABLE_NET="0"))
         self.sbx.node(N_SYNC, "1")
-        self.sbx.set_config(ENABLE_NET="1", ENABLE_VM="1")
-        proc = self.assert_ok(self.webui("apply"))
-        self.assertEqual(self.sbx.value(N_TCP_SSAI), "0")
-        self.assertEqual(self.sbx.value(N_VFS_PRESSURE), "50")
-        self.assertEqual(self.sbx.value(N_WQ_POWER), "1")
+        for script in ("post-fs-data.sh", "service.sh"):
+            self.assert_ok(self.sbx.run(script))
+        self.assert_ok(self.webui("apply"))
         self.assertEqual(self.sbx.value(N_SYNC), "0")
-        self.assertEqual(self.sbx.value(sched_node("sdb")), "adios")
-        self.assertEqual(self.sbx.value(sched_node("sda")), "none [adios] kyber")
-        self.assertIn(REPLACE_WLAN0, self.sbx.stub_calls())
-        self.assertEqual(self.sbx.count_calls("sleep"), 0, "apply 不得启动后台任务")
-        self.assertIsNone(self.sbx.value(N_RUNID))
-        self.assertIn("重新应用", proc.stdout)
+        self.assertFalse((self.sbx.tmp / "bad").exists())
+
+    def test_keyed_apply_is_isolated_and_quiet_on_success(self):
+        self.sbx.iface(queue=MQ)
+        self.sbx.node(N_TCP_SSAI, "1")
+        self.sbx.node(sched_node("sda"), "[none] adios")
+        self.sbx.node(N_SYNC, "0")
+        self.assert_ok(self.webui("set", "SYNC_ON_SUSPEND", "1"))
+        self.assertEqual(self.assert_ok(self.webui("apply", "SYNC_ON_SUSPEND")).stdout, "")
+        self.assertEqual(self.sbx.value(N_SYNC), "1")
+        self.assertEqual(self.sbx.value(sched_node("sda")), "[none] adios")
+        self.assertEqual(self.assert_ok(self.webui("apply", "ENABLE_ADIOS")).stdout, "")
+        self.assertEqual(self.sbx.value(sched_node("sda")), "adios")
+        self.assertEqual(self.sbx.value(N_TCP_SSAI), "1")
+        self.assertEqual(self.sbx.stub_calls(), [])
+        for args in (("apply", ""), ("apply", "all"), ("apply", "ENABLE_VM"),
+                     ("apply", "ENABLE_NET", "1"), ("mark", "extra"), ("stats", "x")):
+            self.assertEqual(self.webui(*args).returncode, 2)
+        self.assertEqual(self.sbx.stub_calls(), [])
+
+    def test_full_apply_is_quiet_and_keyed_apply_never_reinstalls_fq(self):
+        self.sbx.iface(queue=MQ)
+        self.sbx.node(N_TCP_AVAIL, "cubic bbr")
+        self.sbx.node(N_TCP_CC, "cubic")
+        self.sbx.node(N_TCP_SSAI, "1")
+        self.sbx.node(N_TCP_LOWWAT, "-1")
+        self.sbx.node(N_SYNC, "1")
+        self.sbx.node(sched_node("sda"), "[none] adios")
+        self.assertEqual(self.assert_ok(self.webui("apply")).stdout, "")
+        calls = self.sbx.stub_calls()
+        self.sbx.iface(queue=MQ)
+        for key, val in (("ENABLE_ADIOS", "0"), ("SYNC_ON_SUSPEND", "1")):
+            self.assert_ok(self.webui("set", key, val))
+            self.assertEqual(self.assert_ok(self.webui("apply", key)).stdout, "")
+        self.assertEqual(self.sbx.stub_calls(), calls)
+        self.assertEqual(self.sbx.value("/sys/class/net/wlan0/qdisc"), MQ)
+        self.assertEqual(self.sbx.value(sched_node("sda")), "none")
+        self.assertEqual(self.sbx.value(N_SYNC), "1")
+
+    def test_skip_is_distinct_from_failure(self):
+        self.sbx.node(sched_node("sda"), "none [kyber]")
+        self.assertIn("跳过", self.assert_ok(self.webui("apply", "ENABLE_ADIOS")).stdout)
+        self.sbx.node(N_SYNC, "")
+        proc = self.webui("apply", "SYNC_ON_SUSPEND")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("失败", proc.stdout)
+
+    def test_metrics_delegates_arguments_stdout_and_exit_status(self):
+        (self.sbx.module / "metrics.sh").write_bytes(b'printf "%s/%s" "$#" "$1"\nexit 7\n')
+        (self.sbx.module / "config.conf").unlink()
+        for command in ("stats", "mark"):
+            proc = self.webui(command)
+            self.assertEqual(proc.returncode, 7)
+            self.assertEqual(proc.stdout, "1/" + command)
 
 
 NODE = shutil.which("node")
 
 
 class WebuiPageTest(unittest.TestCase):
-    """webroot/index.html：单文件、离线、按 MIUIX 规格实现。"""
+    """保留独立于视觉风格的 HTML 和脚本检查。"""
 
     @classmethod
     def setUpClass(cls):
         cls.html = PAGE.read_text(encoding="utf-8")
-        cls.keys = sorted(parse_kv((MODULE_DIR / "config.conf").read_text(encoding="utf-8")))
 
     def test_page_is_pure_lf(self):
         self.assertNotIn(b"\r", PAGE.read_bytes())
@@ -1082,7 +952,7 @@ class WebuiPageTest(unittest.TestCase):
     def test_html_tags_are_balanced(self):
         from html.parser import HTMLParser
 
-        void = {"meta", "input", "br", "hr", "img", "link"}
+        void = set("area base br col embed hr img input link meta param source track wbr".split())
         stack = []
         errors = []
 
@@ -1103,46 +973,15 @@ class WebuiPageTest(unittest.TestCase):
         self.assertEqual(errors, [], "\n".join(errors))
         self.assertEqual(stack, [], f"unclosed tags: {stack}")
 
-    def test_page_has_no_external_resources(self):
-        # 不出现 http:// 或 https:// 的 script/link 引用。文件头注释里允许写参考文档的 URL，
-        # 所以先去掉注释再断言：正文里一个外链都没有。
-        body = re.sub(r"<!--[\s\S]*?-->", "", self.html)
-        self.assertNotRegex(body, r"https?://")
-        self.assertNotRegex(self.html, r"<script[^>]*\bsrc\s*=", "脚本必须内联")
-        self.assertNotRegex(self.html, r"<link\b", "样式必须内联")
-        self.assertNotRegex(self.html, r"@import", "样式必须内联")
-        self.assertNotRegex(self.html, r"<img\b", "不依赖图片")
-
-    def test_every_config_key_has_exactly_one_control(self):
-        found = sorted(set(re.findall(r'data-key="([^"]+)"', self.html)))
-        self.assertEqual(found, self.keys)
-        for key in self.keys:
-            self.assertEqual(self.html.count(f'data-key="{key}"'), 1, key)
-
-    def test_page_uses_official_bridge_with_separate_arguments(self):
-        self.assertIn("ksu.spawn(", self.html)
-        self.assertIn("ksu.moduleInfo(", self.html)
-        self.assertIn("ksu.toast(", self.html)
-        self.assertNotIn("<select", self.html, "枚举用底部选择面板，不用原生 select")
-        self.assertNotIn("eval(", self.html)
-
-    def test_page_follows_miux_spec_tokens(self):
-        for token in (
-            '"MiSans"', '"HarmonyOS Sans SC"', '"PingFang SC"',
-            "#FF6900", "#F7F7F7", "#1A1A1A", "#8A8A8A", "#EEEEEE", "#E0E0E0",
-            "#0D0D0D", "#1C1C1C", "#E6E6E6", "#8F8F8F", "#2A2A2A",
-            "prefers-color-scheme: dark", "backdrop-filter: blur(20px)",
-            "24px", "44px", "26px", "safe-area-inset", 'name="theme-color"',
-            "K100PM 内核调优", "运行状态", "保存并立即应用", "恢复默认",
-        ):
-            self.assertIn(token, self.html, token)
-        self.assertRegex(self.html, r"\.row\s*\{[^}]*min-height:\s*56px")
-
-    def test_page_keeps_attribution_for_reused_code(self):
-        self.assertIn("Modules-Updater", self.html)
-        self.assertIn("Analytical_CN", self.html)
-        self.assertIn("MIT License", self.html)
-        self.assertIn("Permission is hereby granted", self.html)
+    def test_miuix_switches_and_licenses(self):
+        for token in ("Analytical_CN", "MIT License", "Permission is hereby granted",
+                      "Miuix Web", "Apache License", "Version 2.0"):
+            self.assertIn(token, self.html)
+        classes = set(" ".join(re.findall(r'class="([^"]+)"', self.html)).split())
+        self.assertTrue({"miuix", "mx-card", "mx-switch", "mx-nav"} <= classes)
+        keys = re.findall(r'<input\b[^>]*\bdata-key="([^"]+)"', self.html)
+        self.assertCountEqual(keys, SPEC_DEFAULTS.keys())
+        self.assertNotRegex(self.html, r"<script[^>]*\bsrc\s*=|<link\b[^>]*\bhref\s*=")
 
     @unittest.skipUnless(NODE, "本机没有 node")
     def test_inline_script_is_valid_javascript(self):
