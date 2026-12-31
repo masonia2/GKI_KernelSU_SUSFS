@@ -228,8 +228,15 @@ same_iface() {
 }
 
 show_queue() {
-    output=$(tc qdisc show dev "$iface" 2>/dev/null) && [ -n "$output" ] &&
+    tc_rc=0
+    output=$(tc qdisc show dev "$iface" 2>/dev/null) || tc_rc=$?
+    [ "$tc_rc" = 0 ] && [ -n "$output" ] &&
         queue=$(printf '%s\n' "$output" | queue_snapshot) && same_iface
+}
+
+queue_unavailable_down() {
+    [ "$tc_rc" = 0 ] && [ -z "$output" ] &&
+        read_node "$iface_dir/operstate" && [ "$value" = down ]
 }
 
 fq_setting() {
@@ -250,7 +257,12 @@ fq_setting() {
             skip "$iface（接口已更换）"
             return
         fi
-        if ! show_queue; then fail "$iface 队列读取"; return; fi
+        if ! show_queue; then
+            if queue_unavailable_down; then skip "$iface（接口未启用）"
+            else fail "$iface 队列读取"
+            fi
+            return
+        fi
         if [ "$queue" != "$after" ] || ! fq_root "$after" || ! default_queue "$before"; then
             if [ "$ENABLE_NET" = 0 ]; then
                 rm -f "$record"
@@ -271,7 +283,12 @@ fq_setting() {
         return
     fi
 
-    if ! show_queue; then fail "$iface 队列读取"; return; fi
+    if ! show_queue; then
+        if queue_unavailable_down; then skip "$iface（接口未启用）"
+        else fail "$iface 队列读取"
+        fi
+        return
+    fi
     fq_root "$queue" && return 0
     if ! default_queue "$queue"; then skip "$iface（保留现有队列）"; return; fi
     if ! printf '%s\n%s\n' "$index" "$queue" > "$record"; then
