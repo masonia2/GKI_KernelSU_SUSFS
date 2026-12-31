@@ -50,7 +50,8 @@ function quote(s,   i,c,out) {
 function uint(s) {
     if (s !~ /^[0-9]+$/) return "null"
     sub(/^0+/, "", s)
-    return length(s) ? s : "0"
+    if (length(s)) return s
+    return "0"
 }
 function diff(now,was) {
     if (now == "null") return "null"
@@ -76,9 +77,11 @@ function sleepstats(    path,line,i,k,v,parts) {
         if (k != "last_failed_dev") cur[k] = uint(cur[k])
     }
     v = uint(node("/sys/class/power_supply/battery/capacity"))
-    cur["battery"] = v+0 > 100 ? "null" : v
+    if (v+0 > 100) cur["battery"] = "null"
+    else cur["battery"] = v
     split(node("/proc/uptime"),parts," ")
-    cur["elapsed"] = parts[1] ~ /^[0-9]+([.][0-9]+)?$/ ? sprintf("%.0f",int(parts[1])) : "null"
+    if (parts[1] ~ /^[0-9]+([.][0-9]+)?$/) cur["elapsed"] = sprintf("%.0f",int(parts[1]))
+    else cur["elapsed"] = "null"
     boot = node("/proc/sys/kernel/random/boot_id")
     if (boot !~ /^[a-zA-Z0-9_-]+$/) {
         boot = ""
@@ -125,8 +128,10 @@ function topfive(    k,v,i,j) {
         names[i]=k
         count[i]=v
     }
-    for (i=1;i<=5 && length(names[i]);i++)
-        printf "%s{\"name\":%s,\"count\":%s}", i==1?"":",",quote(names[i]),count[i]
+    for (i=1;i<=5 && length(names[i]);i++) {
+        if (i>1) printf ","
+        printf "{\"name\":%s,\"count\":%s}", quote(names[i]), count[i]
+    }
 }
 function baseline(    k,line,f) {
     if (!length(boot) || cur["elapsed"]=="null") return
@@ -186,7 +191,10 @@ function disk(path,   name,s,io,batch,line,file) {
     model(io "lat_model_read","read")
     model(io "lat_model_write","write")
     file=io "batch_actual_max"
-    while ((getline line < file)>0) batch=batch (length(batch)?"\n":"") line
+    while ((getline line < file)>0) {
+        if (length(batch)) batch = batch "\n" line
+        else batch = line
+    }
     close(file)
     printf ",\"batch\":%s,\"read_target\":%s,\"write_target\":%s}",quote(batch),quote(readval(io "lat_target_read")),quote(readval(io "lat_target_write"))
 }
@@ -204,15 +212,20 @@ BEGIN {
         }
     }
     baseline()
-    printf "{\"sleep\":{\"elapsed\":%s",marked?diff(cur["elapsed"],old["elapsed"]):"null"
+    if (marked) elapsed = diff(cur["elapsed"],old["elapsed"])
+    else elapsed = "null"
+    printf "{\"sleep\":{\"elapsed\":%s", elapsed
     for (i=1;i<=3;i++) {
         key=keys[i]
         printf ",\"%s\":%s",key,diff(cur[key],old[key])
     }
     bat=cur["battery"]
-    drain=marked && bat!="null" && length(old["battery"]) && old["battery"]!="null" ? old["battery"]-bat : "null"
+    if (marked && bat!="null" && length(old["battery"]) && old["battery"]!="null") drain = old["battery"]-bat
+    else drain = "null"
     us=diff(cur["total_hw_sleep"],old["total_hw_sleep"])
-    printf ",\"last_failed_dev\":%s,\"battery\":%s,\"drain\":%s,\"suspend_sec\":%s,\"wakeups\":[",quote(cur["last_failed_dev"]),bat,drain,us=="null"?"null":sprintf("%.6f",us/1000000)
+    if (us=="null") sus = "null"
+    else sus = sprintf("%.6f",us/1000000)
+    printf ",\"last_failed_dev\":%s,\"battery\":%s,\"drain\":%s,\"suspend_sec\":%s,\"wakeups\":[",quote(cur["last_failed_dev"]),bat,drain,sus
     topfive()
     printf "]},\"disks\":["
     for (i=1;i<ARGC;i++) disk(ARGV[i])
