@@ -1,8 +1,8 @@
 # Meridian 设备核验与调研
 
-## fq 是否真的被改回去了
+## fq 与默认队列核验
 
-1.2 取消常驻巡检。启动服务和手动开启网络调优时各尝试设置一次。接口可能稍后才出现，重连也可能重建接口。没有证据表明这台手机上的 HyperOS 会定时改写 fq。
+内核已将默认 TCP 拥塞控制设为 `BBR`，默认队列调度器设为 `fq`（`CONFIG_NET_SCH_DEFAULT=y`、`CONFIG_DEFAULT_FQ=y`、`CONFIG_DEFAULT_NET_SCH="fq"`），不再需要附加模块或开机脚本写入。接口可能稍后才出现，重连也可能重建接口；若需确认真机各接口的实效队列，可使用 `scripts/observe_device.py` 在本地留存对照快照。
 
 连接已授权的 ADB，在同一次开机、同一台设备上做以下对照。输出文件只留在电脑本地，使用新文件名以免覆盖。普通 shell 读不到节点时可在信任的电脑上加 `--root`，手机可能要求授权。
 
@@ -21,9 +21,9 @@ python scripts/observe_device.py --previous idle.json --out reconnect.json
 
 ## sched_ext 与 Scene
 
-机型原厂配置已开启 `CONFIG_SCHED_CLASS_EXT`。加载 BPF 调度器后，内核可以将普通任务的全部或一部分交给它。Meridian 只读 `state` 和 `root/ops`。电脑快照额外读取 `switch_all`，判断是否全量切换。已编译、已加载、某个线程实际使用是三个不同问题。调度器的名称本身也无法证明由哪个应用启动。
+机型原厂配置已开启 `CONFIG_SCHED_CLASS_EXT`。加载 BPF 调度器后，内核可以将普通任务的全部或一部分交给它。电脑快照会读取 `state`、`root/ops` 与 `switch_all`，判断是否全量切换。已编译、已加载、某个线程实际使用是三个不同问题。调度器的名称本身也无法证明由哪个应用启动。
 
-Scene 负责内存和可选的 CPU 调度。ADIOS 调度块设备 I/O。暂存游戏卡顿分析需求，若后续要补，先查 Scene 已有报告缺少哪些字段。不做多套调优预设和 A/B 切换。
+Scene 负责内存和可选的 CPU 调度。当前构建已移除 ADIOS 补丁，块设备 I/O 调度器沿用原厂默认值。暂存游戏卡顿分析需求，若后续要补，先查 Scene 已有报告缺少哪些字段。不做多套调优预设和 A/B 切换。
 
 ## Memcomp 和 ZRAM
 
@@ -39,8 +39,8 @@ Scene 负责内存和可选的 CPU 调度。ADIOS 调度块设备 I/O。暂存�
 ## 休眠和外接盘
 
 - 硬件休眠采用 `total_hw_sleep` 的微秒累计值。设备未报告时保持空白。观察窗口按开机时钟计算，唤醒事件只能帮助定位线索。
-- 核对 BuildInfo 中的 `CONFIG_NTFS3_FS=y` 和真机 `/proc/filesystems`。用有备份的 NTFS 测试盘通过 OTG 检查文件管理器能否访问、挂载使用的驱动、读写小文件和正常弹出。未见挂载记录也可能是命名空间或 Android 卷管理限制。模块不自动挂载磁盘。
-- 检查 `pm_freeze_timeout` 与 F2FS 的 `min_fsync_blocks`、`ipu_policy`。构建保留原厂默认值。模块不改这些节点。
+- 核对 BuildInfo 中的 `CONFIG_NTFS3_FS=y` 和真机 `/proc/filesystems`。用有备份的 NTFS 测试盘通过 OTG 检查文件管理器能否访问、挂载使用的驱动、读写小文件和正常弹出。未见挂载记录也可能是命名空间或 Android 卷管理限制。内核不包含自动挂载脚本。
+- 检查 `pm_freeze_timeout` 与 F2FS 的 `min_fsync_blocks`、`ipu_policy`。构建保留原厂默认值。
 
 ## 参考
 
