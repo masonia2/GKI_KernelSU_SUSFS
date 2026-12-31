@@ -1,7 +1,7 @@
 # Third-Party Notices — GKI_KernelSU_SUSFS
 
 > [!NOTE]
-> This file lists third-party code fetched during CI and included in the build's output zip(s). None of it is vendored in this repo — each dependency is pulled fresh at build time and retains its own original license.
+> This file lists third-party code fetched during CI and included in the build's output zip(s). The table below covers build-time dependencies. Embedded assets are listed separately.
 
 | Component | Upstream | License |
 |-----------|----------|---------|

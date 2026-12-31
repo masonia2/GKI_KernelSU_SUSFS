@@ -1,7 +1,14 @@
+.gitattributes text eol=lf
 # Paths added by feat/k100pm-optimizations: keep exact LF bytes on every platform.
-# These files are consumed byte-for-byte (git apply in CI, KernelSU ash on device).
-companion/** text eol=lf
-.github/patches/k100pm-opt/*.patch text eol=lf
+# These files are consumed byte-for-byte in CI.
 .github/actions/k100pm-opt/** text eol=lf
 # Shell scripts must stay LF: bash -n rejects CRLF on Windows checkouts.
 .github/scripts/*.sh text eol=lf
+# K100PM workflow scripts and offline checks must be portable across checkouts.
+.github/workflows/k100pm-pipeline.yml text eol=lf
+.github/workflows/prepare.yml text eol=lf
+.github/workflows/build.yml text eol=lf
+.github/actions/build-summary/action.yml text eol=lf
+scripts/verify_artifacts.py text eol=lf
+scripts/tests/*.py text eol=lf
+scripts/observe_device.py text eol=lf

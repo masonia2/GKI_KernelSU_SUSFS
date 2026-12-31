@@ -22,6 +22,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -78,7 +79,7 @@ def _find_bash() -> str | None:
     if git:
         for parent in pathlib.Path(git).resolve().parents:
             if (parent / "mingw64").is_dir() or (parent / "cmd" / "git.exe").is_file():
-                candidates += [str(parent / "bin" / "bash.exe"), str(parent / "usr" / "bash.exe")]
+                candidates += [str(parent / "bin" / "bash.exe"), str(parent / "usr" / "bin" / "bash.exe")]
                 break
     on_path = shutil.which("bash")
     if on_path and not _looks_like_wsl_launcher(on_path):
@@ -223,6 +224,48 @@ def step_result(proc, curl_log: str, github_output: str) -> types.SimpleNamespac
         github_output=github_output,
         output=proc.stdout + proc.stderr,
     )
+
+
+@unittest.skipUnless(BASH, "bash is not available")
+class K100pmProfileTests(unittest.TestCase):
+    def test_standard_fragment_passes_opt_on_stock_base(self):
+        # Exercise the actual composite shell and verifier together. This models
+        # fragment merging only. Kconfig dependency resolution needs a kernel build.
+        workspace = scratch_dir(self, "k100pm-profile-")
+        actions = GITHUB_DIR / "actions"
+        action = load_yaml(actions / "k100pm-opt/action.yml")
+        step = next(item for item in action["runs"]["steps"] if item["id"] == "fragment")
+        sources = [
+            COMMITTED_STOCK_DEFCONFIG,
+            actions / "root-setup/enable-root-configuration.fragment",
+            actions / "susfs-config/enable-susfs-kernel-configs.fragment",
+            actions / "nomount/enable-nomount-in-kernel-defconfig.fragment",
+            actions / "bbg/enable-kernel-configs.fragment",
+            actions / "networking-config/networking-config.fragment",
+            actions / "cifs/enable-cifs-configs.fragment",
+            actions / "misc/enable-kernel-configs.fragment",
+        ]
+        dest = workspace / "wild_defconfig.fragment"
+        write_file(dest, "\n".join(path.read_text(encoding="utf-8") for path in sources))
+        env = {
+            "K100PM_OPT_SCRIPT": (actions / "k100pm-opt/k100pm_opt.py").as_posix(),
+            "APPEND_FRAGMENT": (GITHUB_DIR / "scripts/append_fragment.py").as_posix(),
+            "K100PM_OPT_REPORT": (workspace / "report.txt").as_posix(),
+            "K100PM_PROFILE": "true", "WANT_NET": "true", "WANT_POWER": "true",
+            "WANT_TRIM_DEBUG": "false", "WANT_TRIM_SCHED_DEBUG": "false",
+            "GITHUB_OUTPUT": (workspace / "outputs").as_posix(),
+            "TEST_PYTHON": pathlib.Path(sys.executable).as_posix(),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        script = 'python3() { "$TEST_PYTHON" "$@"; }\n' + step["run"]
+        result = run_bash(script, workspace, env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = subprocess.run(
+            [sys.executable, "-B", "-X", "utf8", str(REPO_ROOT / "scripts/verify_artifacts.py"),
+             "--opt", "--config", str(dest)],
+            capture_output=True, encoding="utf-8", timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class StockConfigSelectionTests(unittest.TestCase):

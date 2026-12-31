@@ -1,6 +1,10 @@
 name: 'Build summary'
 description: 'Write the per-build markdown summary (status, versions, root/SUSFS/NoMount commits) and expose the summary base name'
 inputs:
+  k100pm_profile:
+    description: 'Include the built K100 Pro Max kernel settings'
+    required: false
+    default: 'false'
   job_status:
     description: 'Status of the parent job (success/cancelled/failure); the workflow passes job.status here'
     required: true
@@ -122,6 +126,14 @@ runs:
           echo "| **Variant** | ${{ inputs.variant }} |"
           echo "| **Page Size** | ${{ inputs.page_size }} |"
           echo
+
+          if [ "${{ inputs.k100pm_profile }}" = true ] && [ -f "$GITHUB_WORKSPACE/built.config" ]; then
+            echo "### K100 Pro Max (built.config)"
+            echo '~~~text'
+            grep -E '^(# )?CONFIG_(NTFS3_FS|WQ_POWER_EFFICIENT_DEFAULT|SUSPEND_SKIP_SYNC|TCP_CONG_(BBR|CUBIC|BIC|WESTWOOD|HTCP)|DEFAULT_(TCP_CONG|CUBIC|BBR|FQ|NET_SCH)|NET_SCH_(FQ|DEFAULT))(=| is not set)' "$GITHUB_WORKSPACE/built.config" || true
+            echo '~~~'
+            echo
+          fi
 
           # Kernel Fixes
           if [ -f /tmp/kernel-fixes-summary.md ]; then

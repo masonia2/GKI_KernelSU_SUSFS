@@ -1,11 +1,19 @@
 name: 'K100 Pro Max Optimizations'
 description: >-
   Opt-in optimizations for the K100 Pro Max kernel build: Kconfig fragment
-  lines (power, debug trim, ADIOS), the vendored low-risk patches, and an
-  optional -mtune=oryon-1 that is probed against the build's own clang first.
+  lines (NTFS3, network BBR+FQ defaults, power, debug trim), and an optional
+  -mtune=oryon-1 that is probed against the build's own clang first.
   Every knob defaults to off. build.yml calls it in the patch phase.
 
 inputs:
+  k100pm_profile:
+    description: 'Apply K100 Pro Max defaults independently of power options'
+    required: false
+    default: 'false'
+  use_net:
+    description: 'Override the shared NET fragment only for the K100 Pro Max profile'
+    required: false
+    default: 'false'
   use_oryon_tune:
     description: >-
       Inject -mtune=oryon-1 into common/arch/arm64/Makefile when the build's
@@ -15,7 +23,7 @@ inputs:
     required: false
     default: 'false'
   use_power_opts:
-    description: 'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y and CONFIG_SUSPEND_SKIP_SYNC=y (both keep their runtime switch)'
+    description: 'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y (keep stock sync_on_suspend)'
     required: false
     default: 'false'
   use_trim_debug:
@@ -24,14 +32,6 @@ inputs:
     default: 'false'
   use_trim_sched_debug:
     description: 'CONFIG_SCHEDSTATS and CONFIG_SCHED_DEBUG off (off by default: very likely moves struct sched_entity / struct rq, i.e. the ABI CRCs)'
-    required: false
-    default: 'false'
-  use_opt_patches:
-    description: 'Apply every .github/patches/k100pm-opt/*.patch except the ADIOS patch, in file name order'
-    required: false
-    default: 'false'
-  use_adios:
-    description: 'Apply only [0-9][0-9][0-9][0-9]-*-ADIOS-*.patch and request CONFIG_MQ_IOSCHED_ADIOS=y; the boot default scheduler is not changed'
     required: false
     default: 'false'
 
@@ -48,25 +48,12 @@ outputs:
   fragment_lines:
     description: 'Number of Kconfig lines this action requested'
     value: ${{ steps.fragment.outputs.lines || '0' }}
-  patches_applied:
-    description: 'Patches this run applied'
-    value: ${{ steps.patches.outputs.applied || '0' }}
-  patches_already_applied:
-    description: 'Patches the tree carried already'
-    value: ${{ steps.patches.outputs.already_applied || '0' }}
-  adios_available:
-    description: '"true" when the ADIOS patch landed and declares CONFIG_MQ_IOSCHED_ADIOS'
-    value: ${{ steps.patches.outputs.adios_available || 'false' }}
-  rej_count:
-    description: 'Reject files left by these patches (any reject fails the step)'
-    value: ${{ steps.patches.outputs.rej_count || '0' }}
 
 runs:
   using: composite
   steps:
-    # Order is fixed: mtune (a source tweak), then patches, then the fragment -
-    # the ADIOS fragment lines need the Kconfig symbols the ADIOS patch adds
-    # under block/. All the logic is in k100pm_opt.py; this file only wires it.
+    # Order is fixed: mtune (a source tweak), then the fragment.
+    # All the logic is in k100pm_opt.py; this file only wires it.
     - name: 'k100pm-opt: probe the build clang for -mtune=oryon-1'
       id: mtune
       if: ${{ inputs.use_oryon_tune == 'true' }}
@@ -85,52 +72,30 @@ runs:
         # a warning and no injection when unsupported, never a failed build.
         python3 "$K100PM_OPT_SCRIPT" mtune --kernel-root . --report "$K100PM_OPT_REPORT"
 
-    - name: 'k100pm-opt: apply vendored patches'
-      id: patches
-      if: ${{ inputs.use_opt_patches == 'true' || inputs.use_adios == 'true' }}
-      shell: bash
-      working-directory: ${{ github.workspace }}/kernel
-      env:
-        K100PM_OPT_SCRIPT: ${{ github.action_path }}/k100pm_opt.py
-        K100PM_OPT_PATCHES: ${{ github.workspace }}/.github/patches/k100pm-opt
-        K100PM_OPT_REPORT: ${{ github.workspace }}/build-reports/k100pm-opt.txt
-        APPLY_OPT_PATCHES: ${{ inputs.use_opt_patches }}
-        APPLY_ADIOS: ${{ inputs.use_adios }}
-      run: |
-        set -euo pipefail
-        ARGS=()
-        if [ "$APPLY_OPT_PATCHES" = "true" ]; then ARGS+=(--opt); fi
-        if [ "$APPLY_ADIOS" = "true" ]; then ARGS+=(--adios); fi
-        # An enabled set with no matching file, or any rejected hunk, fails
-        # this step loudly. The tree keeps the .rej files, so build.yml's
-        # scan-patch-rejects step still counts them and ships them in
-        # *-Rejects like every other patch set's.
-        python3 "$K100PM_OPT_SCRIPT" patches \
-          --patches-dir "$K100PM_OPT_PATCHES" \
-          --kernel-dir common \
-          --report "$K100PM_OPT_REPORT" \
-          "${ARGS[@]}"
-
     - name: 'k100pm-opt: write the Kconfig fragment'
       id: fragment
-      if: ${{ inputs.use_power_opts == 'true' || inputs.use_trim_debug == 'true' || inputs.use_trim_sched_debug == 'true' || inputs.use_adios == 'true' }}
+      if: ${{ inputs.k100pm_profile == 'true' || inputs.use_power_opts == 'true' || inputs.use_trim_debug == 'true' || inputs.use_trim_sched_debug == 'true' }}
       shell: bash
       working-directory: ${{ github.workspace }}/kernel/common
       env:
         K100PM_OPT_SCRIPT: ${{ github.action_path }}/k100pm_opt.py
         APPEND_FRAGMENT: ${{ github.workspace }}/.github/scripts/append_fragment.py
         K100PM_OPT_REPORT: ${{ github.workspace }}/build-reports/k100pm-opt.txt
+        K100PM_PROFILE: ${{ inputs.k100pm_profile }}
+        WANT_NET: ${{ inputs.use_net }}
         WANT_POWER: ${{ inputs.use_power_opts }}
         WANT_TRIM_DEBUG: ${{ inputs.use_trim_debug }}
         WANT_TRIM_SCHED_DEBUG: ${{ inputs.use_trim_sched_debug }}
-        WANT_ADIOS: ${{ inputs.use_adios }}
       run: |
         set -euo pipefail
         ARGS=()
+        if [ "$K100PM_PROFILE" = "true" ]; then
+          ARGS+=(--k100pm)
+          if [ "$WANT_NET" = "true" ]; then ARGS+=(--net); fi
+        fi
         if [ "$WANT_POWER" = "true" ]; then ARGS+=(--power); fi
         if [ "$WANT_TRIM_DEBUG" = "true" ]; then ARGS+=(--trim-debug); fi
         if [ "$WANT_TRIM_SCHED_DEBUG" = "true" ]; then ARGS+=(--trim-sched-debug); fi
-        if [ "$WANT_ADIOS" = "true" ]; then ARGS+=(--adios); fi
         # Goes through append_fragment.py like every other fragment in this
         # repo: one entry per symbol, de-duplicated, and traceable to the
         # "k100pm-opt" label in the log. verify-fragment then checks the lines
